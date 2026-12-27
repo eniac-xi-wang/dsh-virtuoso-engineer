@@ -6,13 +6,15 @@
 
 ## 安装与连接
 
-使用 Python 3.11+、uv 和 Git。在项目根目录安装。SSH 模式在两端安装同一版本。
+使用 Python 3.11+ 和 uv，在项目根目录安装。SSH 模式在两端安装同一版本。
 
 ```sh
 uv venv .venv
 source .venv/bin/activate
 uv pip install -e '.[snap]'
 ```
+
+仓库的 [site-packages/](site-packages/) 内含 [virtuoso-bridge-lite 1.1.3](https://github.com/Arcadia-1/virtuoso-bridge-lite/tree/4867390a63fcdb3be2abbddf5ed85e79004a3d47) 的完整 Python 运行包和 [MIT 许可证](site-packages/LICENSE)。uv 从这里安装 Bridge，无需额外克隆。使用标准 pip 时请显式指定本地包，运行 `python -m pip install ./site-packages -e '.[snap]'`。其余 Python 依赖仍需从软件源或缓存获取。
 
 在目标机配置好项目的 `cds.lib`、Cadence 环境和许可，进入设计目录启动服务。
 
