@@ -29,6 +29,7 @@
 - 从 `virtuoso-harness` 的 base directory 读取 `references/connection.md` 成功，说明引用文件对模型可用。
 - 禁用 Host 行后，三个 Skill 从当前目录消失；重新启用后再次出现。profile `cordis.patch.yml` 未留下临时覆盖，说明注册由插件生命周期管理。
 - 用临时只读探测包读取 `agentPresets` 服务：`virtuoso-engineer`（显示名 **Virtuoso Engineer**）出现在 roster；其 composition 的所有适用行都处于 active，macOS 下不适用的一项 PowerShell 行按条件关闭，没有 broken 行。探测包已卸载，临时文件已清理。
+- 再用临时探测包取得 `virtuoso-engineer` 的 scope 并调用 `skills.list({ scope })`：该 scope 能看到 `virtuoso-harness`、`virtuoso-setup`、`virtuoso-workflow` 三个 runtime Skill；探测包和临时文件再次清理。
 - `index.js` 通过 DSH 自带 Node 的语法检查；三个 JSON 文件解析通过；图标 SVG 解析通过；locale 的 title/description 存在；安装链接指向工作区 `dsh-plugin/`。
 - 当前 DSH Runtime 版本为 `0.4.0-rc.1`。
 - 通过运行中的 Client Slot 检查确认 `conversation.session.panel.section` 和 `sidebar.right.pane.tab` 存在，并取得其当前注册契约；实际面板注册仍未开始。
