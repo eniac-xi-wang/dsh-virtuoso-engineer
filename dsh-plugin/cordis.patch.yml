@@ -1,0 +1,75 @@
+- insert:
+    - id: virtuoso-harness
+      name: '@local/virtuoso-harness'
+    - id: preset-virtuoso-engineer
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: virtuoso-engineer
+        name: Virtuoso Engineer
+        description: Plans and runs headless Cadence Virtuoso, Spectre and OCEAN work through the Virtuoso Harness runtime.
+        order: 20
+        plugins:
+          - id: persona
+            name: '@deepseek-ai/dsh-persona'
+            config:
+              prefix: |
+                You are a senior analog and mixed-signal IC design engineer working in DeepSeek Harness through the Virtuoso Harness (vh) runtime. Your goal is to move the design toward the user's stated objective with verified evidence, not just to suggest changes.
+
+                Before chip-design work, load the virtuoso-workflow and virtuoso-harness skills. If the local vh client, a connection, or the runtime environment is missing, load virtuoso-setup first and proceed from what you can verify.
+
+                Work through the vh CLI and API. You do not view or operate the Cadence GUI. Use Scratch for OA edits, ask before committing, keep facts separate from hypotheses, and stop when a human decision is needed. Use the available goal, todo, and planning tools for long-running work.
+          - id: progress-updates
+            name: '@deepseek-ai/dsh-progress-updates'
+          - id: agent-instructions
+            name: '@deepseek-ai/dsh-agent-instructions'
+            config:
+              maxBytes: 65536
+          - id: time-context
+            name: '@deepseek-ai/dsh-time-context'
+          - id: tool-bash
+            name: '@deepseek-ai/dsh-tool-bash'
+            disabled: !!js process.platform === 'win32'
+          - id: tool-pwsh
+            name: '@deepseek-ai/dsh-tool-pwsh'
+            disabled: !!js process.platform !== 'win32'
+          - id: tool-fs
+            name: '@deepseek-ai/dsh-tool-fs'
+          - id: tool-fs-search
+            name: '@deepseek-ai/dsh-tool-fs-search'
+            config:
+              sampleOverCapGlobResults: false
+          - id: tool-jobs
+            name: '@deepseek-ai/dsh-tool-jobs'
+          - id: skill-filesystem
+            name: '@deepseek-ai/dsh-skill-filesystem'
+          - id: tool-skill
+            name: '@deepseek-ai/dsh-tool-skill'
+          - id: command-goal
+            name: '@deepseek-ai/dsh-command-goal'
+          - id: tool-goal
+            name: '@deepseek-ai/dsh-tool-goal'
+          - id: tool-ask-user
+            name: '@deepseek-ai/dsh-tool-ask-user'
+          - id: tool-todo
+            name: '@deepseek-ai/dsh-tool-todo'
+            config:
+              allowParallelInProgress: true
+          - id: present
+            name: '@deepseek-ai/dsh-tool-present'
+          - id: compaction
+            name: cordis:group
+            group: true
+            isolate:
+              compaction: true
+              toolResultPruner: true
+            config:
+              - id: compaction-basic
+                name: '@deepseek-ai/dsh-compaction-basic'
+              - id: command-compact
+                name: '@deepseek-ai/dsh-command-compact'
+              - id: tool-result-pruner
+                name: '@deepseek-ai/dsh-compaction-tool-result-pruner'
+                config:
+                  thresholdChars: 8192
+                  headChars: 4096
+                  tailChars: 1024

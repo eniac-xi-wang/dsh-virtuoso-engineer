@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Virtuoso Harness",
+    "description": "Adds the Virtuoso Harness skills and the Virtuoso Engineer preset for headless Cadence Virtuoso, Spectre, and OCEAN work through the vh CLI. In a new session, choose Virtuoso Engineer, or use /virtuoso-harness. Use the virtuoso-setup skill to connect and verify a project environment. This release adds no editor controls and no live GUI view."
+  }
+}

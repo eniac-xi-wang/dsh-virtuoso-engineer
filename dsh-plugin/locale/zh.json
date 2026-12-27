@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Virtuoso Harness",
+    "description": "添加 Virtuoso Harness 技能套件和 Virtuoso Engineer 预设，通过 vh CLI 进行 Cadence Virtuoso、Spectre 和 OCEAN 的无头工作。在新会话中选择 Virtuoso Engineer，或使用 /virtuoso-harness；连接和验证项目环境请使用 virtuoso-setup 技能。当前版本不提供编辑器控件或实时 GUI 画面。"
+  }
+}
