@@ -40,13 +40,14 @@
 以下只读检查通过 `ssh huawei-A100` 完成；没有改动远端环境，没有启动 Cadence 进程，也没有安装软件。
 
 - SSH 可非交互连接，登录用户为 `ma-user`；远端是 ModelArts worker。
-- 远端存在解压的 Cadence IC618、IC618-compat 和 Spectre 安装（位于 `~/Downloads/123pan` 下）；`IC618-compat/bin/Xvfb` 和其 runtime 下的 `Xvfb` 存在。
-- Cadence 安装内含 `cdsXvnc`、`cdsVncserver` 和 `cdsXvncd`；`apt-cache` 显示 `x11vnc`、`openbox`、`fluxbox`、`xvfb` 有 Ubuntu jammy 候选包，但当前没有 `sudo`，这些包未安装或验证。
-- 当前 PATH 上找不到 `vh`、`Xvfb`、`x11vnc`、窗口管理器、`xdotool` 或 `wmctrl`；没有 `sudo` 命令。
+- 远端存在解压的 Cadence IC618、IC618-compat 和 Spectre 安装（位于 `~/Downloads/123pan` 下）。`IC618-compat` 是一个 bwrap 隔离兼容环境（带 `box`/`check` 脚本），自带 Xvfb 及其 X11 运行时；直接调用 `IC618-compat/bin/Xvfb` 会因 `/runtime` 只在 bwrap 内可见而失败，需要通过该兼容环境的入口运行。
+- 该兼容环境已有的 `last-check.log`（2026-12-26）记录了 PASS：Xvfb 1440×900 + GLX、IC6.1.8-64b.83 的 batch SKILL、License checkout、OpenAccess 读写、Virtuoso Schematic Editor 和 CIW 窗口可见。本次只读取了这份历史结果，没有重新运行 Cadence 或兼容环境检查；它证明 GUI Virtuoso 在这些节点上可行，但不是当前 `vh` 运行时的显示模式测试。
+- Cadence 安装内含 `cdsXvnc`、`cdsVncserver` 和 `cdsXvncd`。`apt-cache` 显示 `x11vnc`、`openbox`、`fluxbox`、`xvfb` 有 Ubuntu jammy 候选包，但当前没有 `sudo`；这些包未安装或验证，Cadence 的 VNC 服务也未启动验证。
+- 普通 shell 的 PATH 上找不到 `vh`、`Xvfb`、`x11vnc`、窗口管理器、`xdotool` 或 `wmctrl`；没有 `sudo` 命令。兼容环境 runtime 中有 `Xvfb`、`xwininfo`、`xdpyinfo`、`xlsfonts`，没有 `x11vnc`、`openbox`、`fluxbox`、`xdotool` 或 `wmctrl`。
 - 远端默认环境没有选定的 vh profile 或项目 `cds.lib`。此前测试遗留的临时目录中有一个 local vh profile（指向一个 `chip` 测试目录，`vh daemon status` 显示未运行），但本次未修改或依赖它作为正式项目。
 - 本地 Mac 的 `.venv/bin/vh` 可运行；`vh daemon status` 返回 `running: false`；当前没有可复用的本地 vh 连接 profile。
 
-因此，M0 中依赖真实 EDA/GUI 的部分（GUI-backed Virtuoso、弹窗保护切换、x11vnc/noVNC 链路和延迟/断线验证）尚未执行。当前 `vh` 运行时仍是 headless-only，也尚未实现该模式。
+因此，M0 的显示可行性已有部分环境证据（兼容环境内 Xvfb + GUI Virtuoso 的历史 PASS 记录），但仍缺少当前 `vh` 运行时的 GUI 启动、弹窗保护切换、VNC 服务和 noVNC 链路的实测。当前 `vh` 运行时仍是 headless-only，尚未实现显示模式。
 
 ## 尚未验证 / 阻塞点
 
