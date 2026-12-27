@@ -1,0 +1,19 @@
+# Experimental docs & scratchpad
+experimental/
+
+# Local runtime cache (streamed PNGs, temp artifacts)
+.vh_cache/
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+.pytest_cache/
+.ruff_cache/
+dist/
+build/
+
+# OS & editor
+.DS_Store
+.env
