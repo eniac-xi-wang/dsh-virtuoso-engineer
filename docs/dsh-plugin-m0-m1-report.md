@@ -30,6 +30,7 @@
 - 禁用 Host 行后，三个 Skill 从当前目录消失；重新启用后再次出现。profile `cordis.patch.yml` 未留下临时覆盖，说明注册由插件生命周期管理。
 - 用临时只读探测包读取 `agentPresets` 服务：`virtuoso-engineer`（显示名 **Virtuoso Engineer**）出现在 roster；其 composition 的所有适用行都处于 active，macOS 下不适用的一项 PowerShell 行按条件关闭，没有 broken 行。探测包已卸载，临时文件已清理。
 - 再用临时探测包取得 `virtuoso-engineer` 的 scope 并调用 `skills.list({ scope })`：该 scope 能看到 `virtuoso-harness`、`virtuoso-setup`、`virtuoso-workflow` 三个 runtime Skill；探测包和临时文件再次清理。
+- 同一个临时探测包通过 `tools.getAll(scope)` 验证该 preset 的实际工具集（19 个）：`apply_patch`、`ask_user_question`、`bash`、`create_goal`、`edit`、`get_goal`、`glob`、`grep`、`job_kill`、`job_list`、`job_output`、`load_workspace_dependencies`、`present`、`read`、`read_image`、`skill`、`todo_write`、`update_goal`、`write`。没有 Web、subagent 或 GUI 输入工具。
 - `index.js` 通过 DSH 自带 Node 的语法检查；三个 JSON 文件解析通过；图标 SVG 解析通过；locale 的 title/description 存在；安装链接指向工作区 `dsh-plugin/`。
 - 当前 DSH Runtime 版本为 `0.4.0-rc.1`。
 - 通过运行中的 Client Slot 检查确认 `conversation.session.panel.section` 和 `sidebar.right.pane.tab` 存在，并取得其当前注册契约；实际面板注册仍未开始。
@@ -40,8 +41,9 @@
 
 - SSH 可非交互连接，登录用户为 `ma-user`；远端是 ModelArts worker。
 - 远端存在解压的 Cadence IC618、IC618-compat 和 Spectre 安装（位于 `~/Downloads/123pan` 下）；`IC618-compat/bin/Xvfb` 和其 runtime 下的 `Xvfb` 存在。
+- Cadence 安装内含 `cdsXvnc`、`cdsVncserver` 和 `cdsXvncd`；`apt-cache` 显示 `x11vnc`、`openbox`、`fluxbox`、`xvfb` 有 Ubuntu jammy 候选包，但当前没有 `sudo`，这些包未安装或验证。
 - 当前 PATH 上找不到 `vh`、`Xvfb`、`x11vnc`、窗口管理器、`xdotool` 或 `wmctrl`；没有 `sudo` 命令。
-- 远端没有发现已选定的 vh profile 或项目 `cds.lib`。此前测试遗留的临时 vh/构建目录仍存在，但本次未修改或依赖它们。
+- 远端默认环境没有选定的 vh profile 或项目 `cds.lib`。此前测试遗留的临时目录中有一个 local vh profile（指向一个 `chip` 测试目录，`vh daemon status` 显示未运行），但本次未修改或依赖它作为正式项目。
 - 本地 Mac 的 `.venv/bin/vh` 可运行；`vh daemon status` 返回 `running: false`；当前没有可复用的本地 vh 连接 profile。
 
 因此，M0 中依赖真实 EDA/GUI 的部分（GUI-backed Virtuoso、弹窗保护切换、x11vnc/noVNC 链路和延迟/断线验证）尚未执行。当前 `vh` 运行时仍是 headless-only，也尚未实现该模式。
