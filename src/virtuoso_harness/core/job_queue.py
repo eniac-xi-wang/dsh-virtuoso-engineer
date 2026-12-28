@@ -48,6 +48,12 @@ def _worker(directory, runtime, slots, command):
         rc, error, diagnostic = None, f"Engine failed to start: {exc}", None
     if error:
         status["diagnostic"] = diagnostic
+    if status.get("engine") in {"drc", "lvs", "pex"}:
+        from ..oob import verify_runner
+
+        summary = verify_runner.summarize(status["engine"], directory, directory / "run.log")
+        if summary is not None:
+            status["summary"] = summary
     _save(
         directory,
         status,
@@ -64,7 +70,7 @@ class JobQueue:
     def __init__(self, work_dir, state, runtime):
         self.work_dir, self.root, self.runtime = work_dir, state / "runs", runtime
 
-    def submit(self, input, detach=True, args=()):
+    def submit(self, input, detach=True, args=(), engine="auto"):
         source = (self.work_dir / Path(input).expanduser()).resolve()
         if not source.is_file():
             raise HarnessError("E_SIM", f"Simulation input not found: {source}")
@@ -73,10 +79,14 @@ class JobQueue:
             raise HarnessError("E_SIM", "VH_SIM_SLOTS must be positive")
         run_id = secrets.token_hex(6)
         directory = self.root / run_id
-        engine, argv = sim_runner.command(source, directory, args)
+        resolved_engine, argv = sim_runner.command(source, directory, args, engine=engine)
         (directory / "raw").mkdir(parents=True)
         status = dict(
-            run_id=run_id, engine=engine, submitted_at=time(), log=str(directory / "run.log")
+            run_id=run_id,
+            engine=resolved_engine,
+            input_name=source.name,
+            submitted_at=time(),
+            log=str(directory / "run.log"),
         )
         with (directory / "worker.lock").open("a") as lock:
             # Transfer the locked open file description with no unlocked startup gap.
@@ -116,6 +126,23 @@ class JobQueue:
                     status["diagnostic"] = sim_runner.diagnostics(log)[1]
             return status
 
+    def list_jobs(self, limit: int = 30) -> list[dict]:
+        if not self.root.is_dir():
+            return []
+        capped = max(1, min(int(limit), 100))
+        rows = []
+        for entry in self.root.iterdir():
+            if not entry.is_dir() or not re.fullmatch(r"[0-9a-f]{12}", entry.name):
+                continue
+            if not (entry / "status.json").is_file():
+                continue
+            try:
+                rows.append(self.status(entry.name))
+            except (HarnessError, OSError, ValueError):
+                continue
+        rows.sort(key=lambda item: item.get("submitted_at") or 0, reverse=True)
+        return rows[:capped]
+
     def dispatch(self, method, params):
         try:
             if method == "sim.run":
@@ -131,6 +158,18 @@ class JobQueue:
                 return psf_eval.evaluate(directory, params["code"], params.get("timeout", 30))
             from ..oob import psf_query
 
+            if method == "snap.wave" and params.get("compare"):
+                cmp_spec = str(params["compare"])
+                cmp_run, _, cmp_analysis = cmp_spec.partition(":")
+                cmp_status = self.status(cmp_run)
+                if cmp_status["state"] != "succeeded":
+                    raise HarnessError("E_SIM", f"Compare run {cmp_run} is {cmp_status['state']}")
+                params = {
+                    **params,
+                    "_compare_dir": self.root / cmp_run,
+                    "_compare_run_id": cmp_run,
+                    "_compare_analysis": cmp_analysis or None,
+                }
             return psf_query.request(directory, method, params)
         except (ValueError, OSError, KeyError, TypeError, ArithmeticError) as exc:
             raise HarnessError("E_RENDER" if method == "snap.wave" else "E_SIM", str(exc)) from exc

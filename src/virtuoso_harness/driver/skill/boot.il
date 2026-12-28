@@ -1,14 +1,18 @@
 ; IC618 write-protects built-in UI functions. Reject dialog calls before
-; evaluation, and cancel forms displayed indirectly in this private CIW.
+; evaluation in agent mode, and cancel unexpected forms while agent controls the CIW.
+vhControlMode = or(getShellEnvVar("VH_CONTROL_MODE") "agent")
+vhDisplayMode = or(getShellEnvVar("VH_DISPLAY_MODE") "headless")
+
 procedure(vhWatchForms()
   let((form)
-    errset(
-      progn(
-        form = hiGetCurrentForm()
-        when(form && hiIsFormDisplayed(form)
-          warn("vh: cancelling unexpected form in private headless session\n")
-          hiFormCancel(form))
-      ) nil)
+    when(vhControlMode != "human"
+      errset(
+        progn(
+          form = hiGetCurrentForm()
+          when(form && hiIsFormDisplayed(form)
+            warn("vh: cancelling unexpected form in private agent session\n")
+            hiFormCancel(form))
+        ) nil))
     hiRegTimer("vhWatchForms()" 5)
   )
 )
@@ -28,9 +32,9 @@ procedure(vhSafeEval(text)
     forms = errset(linereadstring(text) nil)
     cond(
       (!forms list("error" sprintf(nil "%L" errset.errset)))
-      (vhHasDisplayCall(car(forms))
-        warn("vh: blocked hiDisplay call in headless session\n")
-        list("blocked" "hiDisplay calls are unavailable in headless mode"))
+      (vhControlMode != "human" && vhHasDisplayCall(car(forms))
+        warn("vh: blocked hiDisplay call in agent session\n")
+        list("blocked" "hiDisplay calls are unavailable in agent mode"))
       (t
         answer = errset(evalstring(text) nil)
         if(answer then list("ok" car(answer))

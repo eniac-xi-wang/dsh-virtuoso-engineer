@@ -23,6 +23,8 @@ RAMIC = Path(resources.__file__).parent
 def _literal(value):
     if isinstance(value, (tuple, list)):
         return "list(" + " ".join(map(_literal, value)) + ")"
+    if isinstance(value, bool):
+        return "t" if value else "nil"
     return "nil" if value is None else q(value)
 
 
@@ -55,7 +57,7 @@ class Bridge:
         self.instance = None
         self.pid = None
 
-    def environment(self):
+    def environment(self, extra: dict[str, str] | None = None):
         env = os.environ.copy()
         for name in ("RB_AUTO_PORT", "RB_ALLOW_UNAUTHENTICATED", "VB_ALLOW_UNAUTHENTICATED_DAEMON"):
             env.pop(name, None)
@@ -69,7 +71,9 @@ class Bridge:
             VH_BRIDGE_IL=str(RAMIC / "ramic_bridge.il"),
             VH_INSPECT_IL=str(SKILL / "inspect_helpers.il"),
         )
-        if env.get("DISPLAY"):
+        if extra:
+            env.update(extra)
+        if env.get("DISPLAY") and env.get("VH_DISPLAY_MODE") != "gui":
             env.setdefault("CDS_NOGRAPH_DISPLAY", env["DISPLAY"])
         return env
 
@@ -99,8 +103,15 @@ class Bridge:
             self.pid, self.instance = pid, caps["daemon_instance"]
             return
         log = self.token_path.parent / "startup.log"
-        if "DB-320001" in log.read_text(errors="replace"):
+        log_text = log.read_text(errors="replace") if log.is_file() else ""
+        if "DB-320001" in log_text:
             raise HarnessError("E_LOCK", f"Cadence license checkout failed. See {log}")
+        if "libstdbuf.so" in log_text or "stdbuf:" in log_text:
+            raise HarnessError(
+                "E_CONN",
+                f"RAMIC bridge failed because stdbuf/libstdbuf.so is unavailable in the Virtuoso environment "
+                f"(bind /usr/libexec if using bwrap/compat). See {log}",
+            )
         reason = "startup timeout" if process.poll() is None else f"exit {process.returncode}"
         raise HarnessError("E_CONN", f"Virtuoso {reason}. See {log}")
 

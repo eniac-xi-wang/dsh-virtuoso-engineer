@@ -1,0 +1,179 @@
+"""Detached workers own their liveness locks independently of the socket server."""
+
+import fcntl
+import json
+import os
+import re
+import secrets
+import subprocess
+import sys
+import threading
+from contextlib import contextmanager
+from pathlib import Path
+from time import sleep, time
+
+from ..oob import psf_eval, sim_runner
+from ..output import json_line
+from .protocol import HarnessError
+
+
+def _save(directory, status, state, **fields):
+    status.update(state=state, **fields)
+    temp = directory / "status.tmp"
+    temp.write_text(json_line(status), encoding="utf-8")
+    temp.replace(directory / "status.json")
+
+
+@contextmanager
+def _slot(runtime, slots):
+    while True:
+        for i in range(slots):
+            with (runtime / f"vh-sim-{i}.lock").open("a") as lock:
+                try:
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    continue
+                yield lock.fileno()
+                return
+        sleep(0.2)
+
+
+def _worker(directory, runtime, slots, command):
+    status = json.loads((directory / "status.json").read_text())
+    try:
+        with _slot(runtime, slots) as slot:
+            _save(directory, status, "running", started_at=time())
+            rc, error, diagnostic = sim_runner.execute(directory, command, slot, status["engine"])
+    except (OSError, ValueError) as exc:
+        rc, error, diagnostic = None, f"Engine failed to start: {exc}", None
+    if error:
+        status["diagnostic"] = diagnostic
+    if status.get("engine") in {"drc", "lvs", "pex"}:
+        from ..oob import verify_runner
+
+        summary = verify_runner.summarize(status["engine"], directory, directory / "run.log")
+        if summary is not None:
+            status["summary"] = summary
+    _save(
+        directory,
+        status,
+        "failed" if error else "succeeded",
+        finished_at=time(),
+        returncode=rc,
+        error=error,
+    )
+
+
+class JobQueue:
+    methods = {"sim.run", "sim.status", "sim.list", "sim.op", "sim.query", "sim.eval", "snap.wave"}
+
+    def __init__(self, work_dir, state, runtime):
+        self.work_dir, self.root, self.runtime = work_dir, state / "runs", runtime
+
+    def submit(self, input, detach=True, args=(), engine="auto"):
+        source = (self.work_dir / Path(input).expanduser()).resolve()
+        if not source.is_file():
+            raise HarnessError("E_SIM", f"Simulation input not found: {source}")
+        slots = int(os.getenv("VH_SIM_SLOTS", "1"))
+        if slots < 1:
+            raise HarnessError("E_SIM", "VH_SIM_SLOTS must be positive")
+        run_id = secrets.token_hex(6)
+        directory = self.root / run_id
+        resolved_engine, argv = sim_runner.command(source, directory, args, engine=engine)
+        (directory / "raw").mkdir(parents=True)
+        status = dict(
+            run_id=run_id,
+            engine=resolved_engine,
+            input_name=source.name,
+            submitted_at=time(),
+            log=str(directory / "run.log"),
+        )
+        with (directory / "worker.lock").open("a") as lock:
+            # Transfer the locked open file description with no unlocked startup gap.
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            _save(directory, status, "queued")
+            with (directory / "run.log").open("ab") as log:
+                worker = subprocess.Popen(
+                    [sys.executable, "-m", __name__, directory, self.runtime, str(slots), *argv],
+                    start_new_session=True,
+                    stdin=subprocess.DEVNULL,
+                    stdout=log,
+                    stderr=subprocess.STDOUT,
+                    pass_fds=(lock.fileno(),),
+                    env=dict(os.environ, VH_INPUT_DIR=str(source.parent)),
+                )
+            threading.Thread(target=worker.wait, daemon=True).start()
+        return {"run_id": run_id}
+
+    def status(self, run_id):
+        if not re.fullmatch(r"[0-9a-f]{12}", run_id):
+            raise HarnessError("E_SIM", "Invalid run ID")
+        directory = self.root / run_id
+        if not directory.is_dir():
+            raise HarnessError("E_SIM", f"No such run: {run_id}")
+        with (directory / "worker.lock").open("a") as lock:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return json.loads((directory / "status.json").read_text())
+            status = json.loads((directory / "status.json").read_text())
+            if status["state"] in ("queued", "running"):
+                _save(directory, status, "unknown", error="Worker exited without a final status")
+            if status["state"] == "failed" and "diagnostic" not in status:
+                # Jobs from before the diagnostic field keep their original status file.
+                log = directory / "run.log"
+                if log.is_file():
+                    status["diagnostic"] = sim_runner.diagnostics(log)[1]
+            return status
+
+    def list_jobs(self, limit: int = 30) -> list[dict]:
+        if not self.root.is_dir():
+            return []
+        capped = max(1, min(int(limit), 100))
+        rows = []
+        for entry in self.root.iterdir():
+            if not entry.is_dir() or not re.fullmatch(r"[0-9a-f]{12}", entry.name):
+                continue
+            if not (entry / "status.json").is_file():
+                continue
+            try:
+                rows.append(self.status(entry.name))
+            except (HarnessError, OSError, ValueError):
+                continue
+        rows.sort(key=lambda item: item.get("submitted_at") or 0, reverse=True)
+        return rows[:capped]
+
+    def dispatch(self, method, params):
+        try:
+            if method == "sim.run":
+                return self.submit(**params)
+            status = self.status(params["run_id"])
+            if method == "sim.status":
+                return status
+            if status["state"] != "succeeded":
+                reason = status.get("diagnostic") or status.get("error")
+                raise HarnessError("E_SIM", reason or f"Run is {status['state']}")
+            directory = self.root / status["run_id"]
+            if method == "sim.eval":
+                return psf_eval.evaluate(directory, params["code"], params.get("timeout", 30))
+            from ..oob import psf_query
+
+            if method == "snap.wave" and params.get("compare"):
+                cmp_spec = str(params["compare"])
+                cmp_run, _, cmp_analysis = cmp_spec.partition(":")
+                cmp_status = self.status(cmp_run)
+                if cmp_status["state"] != "succeeded":
+                    raise HarnessError("E_SIM", f"Compare run {cmp_run} is {cmp_status['state']}")
+                params = {
+                    **params,
+                    "_compare_dir": self.root / cmp_run,
+                    "_compare_run_id": cmp_run,
+                    "_compare_analysis": cmp_analysis or None,
+                }
+            return psf_query.request(directory, method, params)
+        except (ValueError, OSError, KeyError, TypeError, ArithmeticError) as exc:
+            raise HarnessError("E_RENDER" if method == "snap.wave" else "E_SIM", str(exc)) from exc
+
+
+if __name__ == "__main__":
+    _worker(Path(sys.argv[1]), Path(sys.argv[2]), int(sys.argv[3]), sys.argv[4:])

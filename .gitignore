@@ -17,3 +17,10 @@ build/
 # OS & editor
 .DS_Store
 .env
+*.log
+
+# Node build tooling
+node_modules/
+
+# Ephemeral remote/local harness state
+.dsh-vh*

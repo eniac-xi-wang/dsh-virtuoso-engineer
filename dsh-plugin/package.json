@@ -1,17 +1,26 @@
 {
   "name": "@local/virtuoso-harness",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
-  "description": "Virtuoso Harness skills and the Virtuoso Engineer agent preset for DeepSeek Harness.",
+  "description": "Virtuoso Harness skills, Virtuoso Engineer preset, AI Live Stage, and real Virtuoso watch/takeover for DeepSeek Harness.",
   "type": "module",
   "exports": {
     ".": "./index.js",
+    "./client": "./client.js",
+    "./tools": "./tools.js",
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg",
     "./package.json": "./package.json"
   },
   "files": [
     "index.js",
+    "client.js",
+    "tools.js",
+    "vh-client.js",
+    "ws-proxy.js",
+    "bin/vh",
+    "bin/vh.cmd",
+    "runtime",
     "cordis.patch.yml",
     "locale/*.json",
     "icon.svg",
@@ -24,6 +33,16 @@
   "dsh": {
     "bundle": {
       "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-connection",
+        "@deepseek-ai/dsh-client-ui-slots",
+        "@deepseek-ai/dsh-client-ui-conversation",
+        "@deepseek-ai/dsh-client-ui-sidebar-right",
+        "@deepseek-ai/dsh-client-ui-session-panel"
+      ]
     }
   }
 }

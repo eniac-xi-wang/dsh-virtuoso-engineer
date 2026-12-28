@@ -9,8 +9,8 @@
 
 ## 0. 一句话
 
-**把 Harness 里的 Virtuoso 做成一个能持续做设计的 AI 工程师，而不是一个嵌进浏览器的 EDA 工作台。**  
-对话是主界面；Chip Design 的知识在 Skill 和工具里；结果以证据形式回到对话；人只在关键点做决定，必要时通过 VNC 接管真实 Virtuoso GUI。
+**把 Harness 里的 Virtuoso 做成一个能持续做设计的 AI 工程师，并配一块实时呈现其工作画面的 AI Live Stage，而不是一个嵌进浏览器的传统 EDA 工作台。**  
+对话是主界面；Chip Design 的知识在 Skill 和工具里；AI 通过 `vh` 代码改动电路或运行仿真时，右侧栏的 **Live Stage** 实时呈现画面（真实 Virtuoso 只读直播 + 镜头跟随，或自动推流最新波形/版图/指标帧）；人只在关键点做决定，随时可在同一块画布上一键接管真实 Virtuoso GUI。
 
 ## 1. 目标与非目标
 
@@ -20,8 +20,9 @@
 - **环境自举由 Agent 负责，插件保持通用。** 通过 Setup Skill 和现有 shell/`vh` 工具完成环境检查与能自动完成的配置；插件不硬编码具体主机、平台或依赖清单。工程师只提供目标、访问和必要批准。
 - Agent 通过现有 `vh`/daemon 能力完成检查、修改 Scratch、仿真、PSF 测量、版图/波形切图和提交。
 - DSH 用户能用自然语言下达设计目标，Agent 自己维护计划、执行实验、给出结论和证据、在关键点请求决定。
-- 人工可以随时接管一个真实 GUI Virtuoso 的查看和操作；接管及交还都不需要重启 Virtuoso。
-- 前端采用 Harness 原生交互：会话、Session panel、右侧栏、action card、审批。**不新建一套以设计数据为中心的固定工作台。**
+- **AI Live Stage（实时联动舞台）**：AI 在后台写代码/调 `vh` 改 OA 或跑仿真时，右侧栏实时将结果变成画面——修改 OA 时展示真实 Virtuoso 只读直播并自动切图/重绘/聚焦；跑独立 Spectre 或切图时自动推流最新波形、KLayout 高清版图（含 DRC 框）和关键指标，并支持时间轴回看最近帧。
+- 人工可以在同一块画布上随时一键从“只读围观”切换到“人工接管”操作真实 GUI Virtuoso；接管及交还都不需要重启 Virtuoso。
+- 前端采用 Harness 原生交互：会话、Session panel、右侧栏 Live Stage、action card、审批。**不新建一套以设计数据为中心的固定多标签工作台。**
 
 ### 1.2 非目标
 
@@ -37,10 +38,10 @@
 
 | 编号 | 决策 |
 |---|---|
-| D1 | **AI-first。** 会话是主界面，插件 UI 只呈现 Agent 状态、证据、决定和人工接管；领域工作流写在 Skill 中，不写死在前端导航里。 |
+| D1 | **AI-first + Live Stage。** 会话是主界面，右侧栏提供单一自适应的 **Live Stage** 跟随 AI 动作实时出画（真实 Virtuoso 围观 / 最新波形 / 版图 / 指标），Session panel 只呈现 Agent 状态、决定和接管入口；领域工作流写在 Skill 中，不建固定芯片设计多标签导航。 |
 | D2 | **Agent 只用 `vh` API/SKILL。** 不暴露 GUI 输入工具，也不需要 Agent 看画面。 |
-| D3 | **DSH 交互项目只有一个 GUI-backed Virtuoso 会话。** 它启动时就带 GUI（Xvfb 上）；Agent 模式与人工模式只是这个进程的两个控制态，切换不重启 Virtuoso。 |
-| D4 | **人工模式只给人类看/操作。** VNC/noVNC 只通过 DSH 的已鉴权通道和插件路由提供，不直接暴露 VNC 端口；Agent 没有操作屏幕的入口。 |
+| D3 | **DSH 交互项目只有一个 GUI-backed Virtuoso 会话。** 它启动时就带 GUI（Xvfb/VNC 上）；Agent 模式与人工模式只是这个进程的两个控制态，切换不重启 Virtuoso。独立 Spectre 仿真仍可不启动 Virtuoso。 |
+| D4 | **两控制态 + 三观看态（服务端硬隔离）。** 控制权只有 `agent`（仅 `vh` 可写）和 `human`（仅人可写）两态；VNC 画面支持 `off` / `watch`（Agent 模式下只读围观，DSH Host WS 代理层硬丢弃所有鼠标/键盘 RFB 包，前端同时设 `viewOnly`） / `control`（仅人工模式允许鼠键输入）。所有流量仅经 DSH 同源鉴权通道，不暴露裸 VNC 端口，Agent 始终无操作屏幕入口。 |
 | D5 | **CLI 仍可默认 headless。** `-nograph` 作为 CLI/批处理优化保留；DSH 交互项目在启动时选择 GUI 启动方式。启动方式在会话生命周期内固定，不承诺把 `-nograph` 进程中途变成 GUI。 |
 | D6 | **领域能力放在 Skill 中。** 已有 `SKILL.md` 与 `references/` 是技术事实来源；插件只补齐 Agent 协作约定、模式说明和证据规则。 |
 | D7 | **复用 DSH 原生机制。** Skill registry、Agent preset、goal/plan/todo、action card、用户提问、审批、Session panel、右侧栏 tab、后台会话活动；插件不另建任务系统。 |
@@ -58,10 +59,12 @@
 1. **首次使用**：用户新建会话并选择 `Virtuoso Engineer` preset（名称暂定），给出 SSH 目标/现有 profile 和设计 work-dir。Agent 运行环境诊断，说明缺什么；需要系统权限时请求一次批准，然后自动完成安装、连接和 smoke test。
 2. 用户用自然语言给出设计目标和约束。
 3. Agent 通过现有 Skill 了解能力，必要时提问；用 DSH 原生 goal/todo/plan 维持任务。
-4. Agent 通过 `vh` 做只读检查或仿真，在对话里报告结论和证据；关键图像直接出现在聊天里。
+4. Agent 通过 `vh` 做 OA 检查/编辑、仿真或切图；关键结论和证据回到对话，同时右侧栏的 **Live Stage** 自动跟进出画：
+   - 编辑 OA（`vh ws fork` / `vh edit` / `vh eval`）时，Live Stage 以只读围观模式（`watch`）直播真实 Virtuoso 画面，自动打开/重绘/聚焦当前 Scratch CellView，并在顶部状态条叠加当前动作摘要；
+   - 运行独立 Spectre 仿真或生成 `vh snap` 波形/版图产物时，Live Stage 自动推送最新帧（波形图、KLayout 高清 ROI + DRC 框、关键指标对比），并支持时间轴回看最近几步的变化。
 5. 需要授权或选择时，Agent 提出决定：使用 DSH 的提问、action card 或审批。用户看到建议、风险和证据。
-6. 如果用户想亲自看/改，从 Session panel 进入人工模式，在右侧栏打开 Live 视图，操作当前 Scratch 对应的 GUI Virtuoso。
-7. 交还 Agent 后，Agent 先做 `ws diff`/inspect 确认人工改动，再继续。整个过程不重启 Virtuoso。
+6. 如果用户想亲自看/改，直接在 Live Stage 顶部或 Session panel 点 **接管（Take Over）**，同一块画布原地从“只读围观”切换到“人工控制”，直接操作当前 Scratch 对应的 GUI Virtuoso。
+7. 点 **交还（Hand Back）** 切回 Agent 后，画布恢复只读围观（或按需关闭流），Agent 先做 `ws diff`/inspect 确认人工改动，再继续。整个过程不重启 Virtuoso。
 8. （M5）后台仿真完成后，插件通知并唤醒 Agent；Agent 自己回来分析、汇报和决定下一步。
 
 ### 3.2 界面落点
@@ -69,14 +72,16 @@
 优先使用当前 DSH 已有且合适的界面位置：
 
 - **对话**：不替换 Chat。Agent 文本、工具调用、内联图片和普通结果卡是主要呈现。
-- **Session panel**：增加一个 `Virtuoso` section，只显示 vh 相关事实：连接/profile、当前 Scratch、控制模式、模式持有者、后台仿真概要、需要人工接管的提示。不重复 DSH 已经提供的 goal/plan。
+- **Session panel**：增加一个 `Virtuoso` section，只显示 vh 相关事实：连接/profile、当前 Scratch、控制模式、模式持有者、后台仿真概要、Live Stage / 人工接管入口、需要人工处理的提示。不重复 DSH 已经提供的 goal/plan。
 - **连接状态**：session section 只显示插件能确定的通用状态（vh/daemon 是否可用、当前 profile/target）；详细环境诊断由 Agent 在对话里给出，不把站点依赖清单写进插件。
 - **Session island / 活动**：把正在跑的 vh 仿真注册成会话活动，使用 running/attention/done/failed 等状态；不新建独立任务列表。
-- **右侧栏**：按需打开 `Virtuoso Live` tab（VNC）和可选的证据查看 tab。它们是人工触发的查看器，不是常驻工作台。
+- **Live Stage 双入口（会话第 3 视图 + 可选右侧栏分屏）**：
+  - **会话第 3 视图（`conversation.view: virtuoso-live`）**：与顶部 `对话 | 轨迹` 并列显示为 `Live Stage`，提供全宽实时舞台并直接保留底部对话输入框，适合观看完整原理图/版图、高频切换波形以及人工接管操作；
+  - **右侧栏分屏（`Virtuoso Live` tab）**：共享同一 `LiveStageCore`，当用户希望一边滚读长对话记录一边实时围观 Virtuoso 变化时可随时分屏打开。两种形态都遵循单一自适应舞台设计（OA 阶段为真实 Virtuoso `watch` 实时直播 + 状态浮层；仿真/切图阶段为自动推送的波形/KLayout 版图/指标帧 + 时间轴回放 + 原地一键 `Take Over / Hand Back`），不做固定多标签芯片设计工作台。
 - **决定与审批**：优先使用 DSH 的 `ask_user_question`、审批和 action card。只有内置形式不够时才注册新的 card kind。
 - **不新增全局主面板**；不把芯片设计导航做成固定标签页。
 
-原则：**插件增加的每个像素都应服务于“看懂 Agent、做决定、接管”，而不是替代用户手动分析芯片。**
+原则：**插件增加的每个像素都应服务于“实时看懂 Agent 正在画什么/算什么、做决定、随时接管”，而不是替代用户手动分析芯片。**
 
 ## 4. 系统设计
 
@@ -87,12 +92,12 @@
   DSH Web Client
     ├─ 原生 Chat / 提问 / 审批 / goal / plan
     ├─ Virtuoso Session panel section 与仿真活动
-    └─ 右侧栏：Virtuoso Live / 按需证据查看
+    └─ 右侧栏 Live Stage：Virtuoso 实时围观/接管 + 自动推流波形/版图/指标时间轴
                 │ DSH 同源鉴权通道
   DSH Host plugin
     ├─ Skill / Agent preset / 少量薄工具
-    ├─ 只读 vh 数据接口、事件与图片路由
-    ├─ 浏览器侧 VNC WebSocket 代理
+    ├─ 只读 vh 数据接口、Live Stage 实时事件流与产物图片路由
+    ├─ 浏览器侧 VNC WebSocket 代理（watch 模式硬丢弃输入，control 模式放行）
     └─ vh 作业完成观察与 Agent follow-up
   vh 客户端（本地）
     └─ profile / ~/.ssh/config / 现有 SSH 隧道
@@ -101,9 +106,9 @@
                 ▼
 Huawei-A100（EDA 主机）
   vh daemon
-    ├─ GUI-backed Virtuoso（Xvfb + 窗口管理器）
-    ├─ Agent/Human 控制态、所有权与弹窗保护切换
-    ├─ x11vnc（仅本机回环或 Unix Socket）
+    ├─ GUI-backed Virtuoso（Xvfb/cdsXvnc + 窗口管理器）
+    ├─ Agent/Human 控制态、所有权、弹窗保护切换与 GUI Auto-Follow 预览协同
+    ├─ VNC 服务端（cdsXvnc 或 x11vnc，仅本机回环或 Unix Socket）
     ├─ 既有 Scratch / CDF / 录制 / job queue
     └─ 既有 headless CLI 路径（不受 DSH 交互路径影响）
 ```
@@ -141,12 +146,13 @@ dsh-plugin/
 
 全部通过现有协议和 `vh` 客户端边界完成，不把桥接、SSH 和 PSF 解析搬到 JavaScript：
 
-- 明确的 GUI 启动方式，以及 Xvfb、窗口管理器、x11vnc 的生命周期管理。
+- 明确的 GUI 启动方式，以及 Xvfb/cdsXvnc、窗口管理器、VNC 服务的生命周期管理。
 - 显示通道由 `vh` 现有的 SSH 隧道能力扩展，复用 profile、跳板机、认证和进程生命周期；不在 DSH 插件里复制 SSH 管理。
 - Server 侧控制态：`agent | human`、唯一控制者（建议包含 DSH session 标识）、切换接口与状态查询。
+- **GUI Live Follow（实时镜头跟随）与只读预览窗口协同**：在 GUI 模式下允许 `vh` 维护一个受控的只读预览窗口；调整 `inspect_helpers.il` 的 `vhAssertClosed` 逻辑，区分“`vh` 受控只读预览窗口”与“人类未保存编辑窗口”，使 Agent 写入 Scratch 并保存后能原地刷新/重绘（`geOpen` / `dbReopen(..., "r")` + `hiRedraw()` + 可选 `hiZoomAbsoluteScale` 聚焦目标器件/区域），而不会因预览窗口开启触发 `E_LOCK`。
 - `boot.il` 的弹窗拦截和 `hiDisplay*` 限制随控制态切换；人工操作时允许表单，Agent 状态下继续防阻塞。
-- 闲置回收：人工模式或活跃的显示连接不能按现有 API 活跃度被误回收。
-- 只读项目状态：daemon 状态/模式/Scratch、跨作业列表、产物索引；UI 不直接读 daemon 内部文件或解析 `journal.jsonl`。
+- 闲置回收：人工模式或活跃的显示连接（含 `watch` 围观连接）不能按现有 API 活跃度被误回收。
+- 只读项目状态与 Live Stage 事件源：daemon 状态/模式/Scratch/当前聚焦视图、跨作业列表、产物索引与最近状态变更；UI 不直接读 daemon 内部文件或解析 `journal.jsonl`。
 - 如 vh 自身需要提供诊断能力，应按通用能力（连接、版本、daemon、profile、显示状态）设计，不写死主机名、Python/uv 或包清单；DSH 插件只消费结果，不复制一套站点检查。
 - 人工保存后的 Scratch 变更可被现有 sandbox 检测；不可检测时补齐 OA counter 检查。
 - 可选的后台作业完成事件/可轮询状态，供 DSH 插件唤醒 Agent。
@@ -155,15 +161,16 @@ dsh-plugin/
 ### 4.4 模式、所有权与交接
 
 - 一个项目/daemon 在同一时间只有一个控制者；其他 DSH 会话只读或得到明确的模式错误。
-- Agent → Human：完成当前请求后切换；Agent 的写入请求随后被拒绝；打开 Live tab 并启动 VNC。`virtuoso_pid` 不变。
-- Human → Agent：停止/断开实时流，恢复 Agent 保护；Agent 先做 diff/inspect。是否保留人工打开的表单、如何清理挂起表单，作为 M3 的明确验收项。
+- **Agent 模式下的 Watch（围观）态**：允许打开右侧栏 Live Stage 观看真实 Virtuoso 画面，但 DSH Host WS 代理层硬丢弃浏览器发来的 RFB 鼠标/键盘输入包（前端同时设 `viewOnly`）；Agent 写入 OA 时画布通过 Auto-Follow 实时刷新。
+- **Agent → Human（原地接管）**：完成当前请求后切换控制态；Agent 的写入请求随后被拒绝；同一块 Live Stage 画布原地解除输入拦截进入 `control` 态（若尚未连接则自动建立 VNC 流）。`virtuoso_pid` 不变。
+- **Human → Agent（原地交还）**：Host 代理层立即恢复输入拦截（切回 `watch` 只读围观，或按用户选择断开显示流），恢复 Agent 弹窗保护；Agent 先做 `ws diff`/inspect 确认人工改动。是否保留人工打开的表单、如何清理挂起表单，作为 M3 的明确验收项。
 - 人工接管以当前 Scratch 为写入目标；不要把源库作为默认操作对象。
 - 异步协作成立的前提是“同一时间一个写入者”，而不是两个进程各写一份。
 
 ### 4.5 安全与许可
 
 - VNC 只在 `Huawei-A100` 本机回环/Unix Socket 上绑定，并由现有 `vh` SSH 隧道承载到 Mac；DSH Host 再做浏览器侧代理，使用 DSH 自身鉴权，不暴露裸端口。
-- VNC 输入只能来自人在 DSH 界面的操作；Agent 没有对应工具。
+- VNC 输入只能来自人在 `human` 控制态下在 DSH 界面的操作；在 `agent` 模式下，DSH Host WS 代理层硬丢弃所有 RFB 客户端输入帧（PointerEvent / KeyEvent / ClientCutText），Agent 没有任何操作屏幕的工具。
 - Xvfb 每个项目/会话独立，使用自己的 Xauthority；空闲、交还或断开后清理显示资源。
 - GUI 与 bridge 在同一个 Virtuoso 进程中，沿用现有 License 互斥锁；不额外启动第二个 GUI Virtuoso。
 - `vh eval`、`sim eval`、`ws commit` 等高风险操作仍以 vh 的边界为准。若后续要把 commit 做成 DSH action card，必须在服务端复用同一校验和授权，不能只在 UI 上禁用。
@@ -223,41 +230,41 @@ dsh-plugin/
 
 **验收**：在只安装了 DSH 插件、已有 SSH 访问的环境里，用户给出 host/work-dir 并批准必要权限后，Agent 能按 Setup Skill 完成 vh 获取/安装、profile、daemon 启动和 smoke test，并用完整 Skill 完成一次真实的无 VNC 任务；需要人工的地方仅限凭据/权限/项目选择和站点环境确认。插件代码中不出现站点或依赖清单。结果、错误和截断都按 vh 契约呈现。
 
-### M2：AI 协作界面（规模 M）
+### M2：AI 协作界面与 Live Stage 骨架（规模 M）
 
-实现 AI-first 交互，不新增芯片设计工作台。
+实现 AI-first 实时联动交互，不新增固定芯片设计工作台。
 
-- [ ] Session panel 的 `Virtuoso` section：连接/profile、Scratch、当前模式、模式持有者、运行中的仿真概要、需人工处理的提示；数据来自 Host 的只读接口。
+- [ ] Session panel 的 `Virtuoso` section：连接/profile、Scratch、当前控制态/观看态、模式持有者、运行中的仿真概要、打开 Live Stage / 人工接管入口、需人工处理的提示；数据来自 Host 的只读接口。
 - [ ] 为 vh 作业注册会话活动（`sessionPanelActivities`），使用统一的 running/attention/done/failed 状态；会话 island 无需新增一套任务 UI。
 - [ ] 内联证据：验证 DSH 图片工具结果足以呈现 `snap` 结果；必要时为 `snap` 增加一个薄的图像返回工具，不包装其他命令。
 - [ ] 决定流程：使用原生提问/审批/action card；不自定义相互独立的 UI 执行逻辑；UI 与 Agent 操作共用 Host 方法。
-- [ ] 右侧栏证据查看：从对话或 Session panel 按需打开当前产物；不常驻、不形成固定 Results 标签。
-- [ ] 设计人工接管入口的 UI（实际切换在 M3/M4 接上）。
+- [ ] 右侧栏 **Live Stage**（`Virtuoso Live` tab）：先落地实时产物自动推流层——当 Agent 产生新 `vh snap` 波形/KLayout 版图（含 DRC 框）或仿真结果时，Host 经实时事件自动推送最新视觉帧到舞台，支持顶部状态条（当前动作/Scratch/模式）与时间轴回放最近帧，并预留 Virtuoso 直播画布槽位与一键 `Take Over / Hand Back` 控件（M3/M4 接上真实 VNC 流）。
 
-**验收**：用户不必打开独立仪表盘，便能看到 Agent 的正常工作、异常、证据和待决定事项；Agent 的一次真实任务具备可审阅的证据链。
+**验收**：用户不必打开独立仪表盘，就能在对话和右侧栏 Live Stage 里实时看到 Agent 的工作画面（最新波形/版图/指标帧、动作状态、时间轴回放）以及异常、证据和待决定事项；Agent 的一次真实任务具备可审阅的证据链。
 
-### M3：单 GUI 会话与两控制态（规模 M-L）
+### M3：单 GUI 会话、两控制态与实时镜头跟随（规模 M-L）
 
 - [ ] 为 daemon 增加明确的 GUI 启动方式；DSH 交互项目使用它，未设置时 CLI 仍保持现有 headless 默认。
-- [ ] 管理 Xvfb 和窗口管理器；与 Xauthority 和现有 SSH 会话集成；保留懒启动以控制内存占用。
-- [ ] 实现模式、控制者和服务端所有权；写请求在人类模式下得到稳定错误；只读查询按需放行。
+- [ ] 管理 Xvfb/cdsXvnc 和窗口管理器；与 Xauthority 和现有 SSH 会话集成；保留懒启动以控制内存占用（独立 Spectre 仍不启动 Virtuoso）。
+- [ ] 实现模式（`agent | human`）、控制者和服务端所有权；写请求在人类模式下得到稳定错误；只读查询按需放行。
+- [ ] 实现 **GUI Live Follow（实时镜头跟随）与只读预览窗口协同**：在 GUI 模式下允许 `vh` 维护受控只读预览窗口；调整 `inspect_helpers.il` 的 `vhAssertClosed` 以区分受控只读预览与人类未保存编辑；每次 `ws fork` / `edit` / 显式聚焦后自动刷新/重绘（`geOpen` / `dbReopen` + `hiRedraw()` + 可选缩放到改动实例）并上报当前焦点视图给 Host。
 - [ ] 让 `boot.il` 的保护随模式切换；验证表单、`hiDisplay*`、CIW 启动和常见 PDK 首次使用对话框。
-- [ ] 人工模式保持会话存活（查看器 keepalive 或模式化 idle 策略）；交还后 agent 先验证 diff。
+- [ ] 人工模式或活跃的显示观看连接（`watch` / `control`）保持会话存活（查看器 keepalive 或模式化 idle 策略）；交还后 agent 先验证 diff。
 - [ ] 验证人工在 GUI 中保存后，现有 Scratch diff/commit 能检测到；补上缺口。
-- [ ] 增加只读 daemon 状态（模式、控制者、显示状态）及插件需要的作业/产物查询。
+- [ ] 增加只读 daemon 状态（模式、控制者、显示状态、当前聚焦视图）及插件需要的作业/产物查询。
 - [ ] 验收必须跨真实网络执行：从 Mac 经 SSH 操作 A100 上的 daemon，不能只在 A100 本机用 Unix Socket 验证。
 
-**验收**：在同一真实 Cadence 会话里完成 Agent → Human → Agent 的控制切换，Virtuoso PID 不变；Agent 在人类模式不能写入；人类保存的改动可被发现；只有一个 License 会话；CLI headless 回归通过。
+**验收**：在同一真实 Cadence 会话里，Agent 编辑 Scratch 时真实 Virtuoso GUI 窗口自动刷新可见，随后完成 Agent → Human → Agent 的控制切换且 `virtuoso_pid` 不变；Agent 在人类模式不能写入；人类保存的改动可被发现；只有一个 License 会话；CLI headless 回归通过。
 
-### M4：人工 VNC 接管（规模 M-L）
+### M4：Live Stage 真 Virtuoso 实时围观与一键接管（规模 M-L）
 
-- [ ] 实现 `Huawei-A100` → Mac 的显示链路：A100 上的 x11vnc（仅回环/Unix Socket）、`vh` 的 SSH 显示隧道、Mac 上 DSH Host 的已鉴权 WebSocket/HTTP 代理、Client 的 Live tab。插件不另开 SSH。
-- [ ] 人工模式才允许输入；切回 Agent 时断开/关闭流；处理断线重连、空闲清理和结束会话。
-- [ ] Live tab 放在会话右侧栏，由明确的“接管 Virtuoso”操作打开；不常驻运行。
+- [ ] 实现 `Huawei-A100` → Mac 的显示链路：A100 上的 VNC 服务（`cdsXvnc` 或 `x11vnc`，仅回环/Unix Socket）、`vh` 的 SSH 显示隧道、Mac 上 DSH Host 的已鉴权 WebSocket/HTTP 代理、Client 的 Live Stage 画布。插件不另开 SSH。
+- [ ] **Watch Mode（实时围观）+ 原地 Take Over（一键接管）**：在 `agent` 模式下允许通过 Live Stage 只读观看实时 Virtuoso 画面，DSH Host WS 代理层硬丢弃浏览器发来的 RFB 鼠标/键盘/剪贴板输入包（前端同步设 `viewOnly`）；用户点“接管”原地切换为 `human` 控制态并放行输入；点“交还”立即恢复代理层输入拦截（切回 `watch` 只读围观或按需断开）；处理断线重连、空闲清理和结束会话。
+- [ ] Live Stage 随 Agent 活动在“真实 Virtuoso 直播画面”与“最新自动推流的波形/版图/指标帧”之间平滑联动，同时允许用户随时锁定在其中一种视图。
 - [ ] 验证浏览器键盘焦点、分辨率、剪贴板策略（如暂不支持要写明）、全屏和移动端/窄窗口行为。
-- [ ] 做安全验证：A100 不新增公网监听、不把 VNC 凭据写进前端或日志、不同会话互不可见；SSH 中断后显示与模式状态能正确清理和恢复。
+- [ ] 做安全验证：A100 不新增公网监听、不把 VNC 凭据写进前端或日志、不同会话互不可见、`watch` 态下伪造 RFB 输入帧被 Host 代理层彻底丢弃；SSH 中断后显示与模式状态能正确清理和恢复。
 
-**验收**：人能在 DSH 中看到并操作当前项目的真实 Cadence GUI；交还 Agent 后无需重启、无需手动重新连接 daemon 即可继续；所有视频入口都经过 DSH 鉴权。
+**验收**：用户在 DSH 右侧栏 Live Stage 能实时观看 AI 用代码改电路时的真实 Cadence 画面和自动推流的波形/版图帧，一键接管即可直接操作同一 Cadence GUI，交还后无缝切回只读围观且无需重启或重连 daemon；所有视频入口都经过 DSH 鉴权。
 
 ### M5：自主推进与发布收口（规模 M）
 
@@ -335,9 +342,9 @@ dsh-plugin/
 一个用户安装 DSH bundle、确认 SSH 访问并给出目标 work-dir 后，能够：
 
 1. 在普通 DSH 会话中通过 preset 或 Skill 让 Agent 接管一个 Virtuoso 设计项目，无需打开独立的芯片设计应用界面。
-2. 看到 Agent 维护的目标、计划、执行结果和可追溯证据；关键图片出现在对话中，深入查看按需打开。
+2. 看到 Agent 维护的目标、计划、执行结果和可追溯证据；右侧栏 **Live Stage** 随 Agent 动作实时呈现画面（OA 编辑时为真实 Virtuoso 只读直播 + 自动镜头跟随，仿真/切图时自动推送波形、KLayout 版图与指标帧并支持时间轴回看）。
 3. 在需要时收到清晰的决定请求，并通过 DSH 原生提问/审批/action card 作答。
-4. 选择接管时，在会话右侧栏看到并操作真实 Cadence GUI；交还后 Agent 能发现变化并继续，全程不重启 Virtuoso。
+4. 在 Live Stage 上一键接管即可直接操作同一块画布里的真实 Cadence GUI；交还后无缝恢复只读围观、Agent 自动发现变化并继续，全程不重启 Virtuoso。
 5. 长仿真完成后能被 Agent 主动接续（M5 目标），不需要人类轮询。
 6. 不绕过 vh 的 Scratch/CDF/License/模式边界；无裸 VNC 端口，无 Agent GUI 输入通道，无新增 Session 事件类型。
 7. 现有 headless CLI 路径不回归；插件、Skill 和运行时版本可对齐并可在 DSH 版本变化时被识别。

@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "virtuoso-harness"
-version = "0.1.0.dev0"
-description = "Headless Virtuoso and Spectre runtime for coding agents"
+version = "0.2.0.dev0"
+description = "Virtuoso and Spectre runtime for coding agents"
 requires-python = ">=3.11"
 dependencies = ["virtuoso-bridge==1.1.3"]
 

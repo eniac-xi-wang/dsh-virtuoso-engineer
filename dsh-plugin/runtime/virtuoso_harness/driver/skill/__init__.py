@@ -1,0 +1,1 @@
+"""Packaged SKILL resources."""

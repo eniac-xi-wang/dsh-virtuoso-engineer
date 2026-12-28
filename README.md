@@ -1,60 +1,300 @@
-# virtuoso-harness
+<div align="center">
 
-`vh` 是 Virtuoso Harness 的命令行客户端。在终端运行 `vh` 命令时，客户端会把请求发给本机或通过 SSH 连接的项目守护进程。守护进程在目标机上操作 Virtuoso 设计、运行 Spectre 或 OCEAN 仿真、查询 PSF 结果，默认以 JSON 返回。查看 [七组命令与操作约定](SKILL.md) 或运行 `vh --help`。
+<a href="#quick-start">
+  <img src="docs/assets/teaser.jpg" alt="Virtuoso Harness — AI-Native Runtime & Live Stage for Cadence Virtuoso" width="100%" />
+</a>
 
-给 Agent 部署 Skill 时，把 `SKILL.md` 和整个 [references/](references/) 一起复制到同一技能目录，例如 `.agents/skills/virtuoso-harness/`。默认只加载主文件，按任务读取对应参考。
+<br />
 
-## 安装与连接
+# Virtuoso Harness
 
-使用 Python 3.11+ 和 uv，在项目根目录安装。SSH 模式在两端安装同一版本。
+**AI-Native Runtime, CLI & Real-Time Live Stage for Cadence Virtuoso & Spectre**
 
-```sh
+[![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776AB?style=flat-square&logo=python&logoColor=white)](pyproject.toml)
+[![DeepSeek Harness](https://img.shields.io/badge/DeepSeek%20Harness-0.4.0--rc.1-2563EB?style=flat-square)](dsh-plugin/)
+[![Cadence Virtuoso](https://img.shields.io/badge/Cadence-Virtuoso%20%2F%20Spectre%20%2F%20OA-10B981?style=flat-square)](#architecture)
+[![Scratch Safe](https://img.shields.io/badge/OA%20Safety-Scratch%20Isolated-D97706?style=flat-square)](#key-capabilities)
+
+<p>
+  <a href="#quick-start"><b>Quick Start</b></a> &nbsp;&middot;&nbsp;
+  <a href="#option-1-zero-cli-desktop-studio-recommended">Desktop Studio</a> &nbsp;&middot;&nbsp;
+  <a href="#option-2-standalone-cli--any-coding-agent">CLI &amp; Agent Skills</a> &nbsp;&middot;&nbsp;
+  <a href="#key-capabilities">Capabilities</a> &nbsp;&middot;&nbsp;
+  <a href="#architecture">Architecture</a> &nbsp;&middot;&nbsp;
+  <a href="#repository-layout">Repo Layout</a>
+</p>
+
+</div>
+
+---
+
+**Virtuoso Harness** bridges coding agents and analog/mixed-signal IC designers directly to real **Cadence Virtuoso** (OpenAccess), **Spectre / OCEAN**, and **KLayout** workflows — locally or over SSH. Watch AI draw schematics and layouts live on a real Virtuoso canvas, inspect publication-grade interactive Bode plots and waveforms, and take over with mouse and keyboard in one click without restarting Virtuoso.
+
+---
+
+<a id="quick-start"></a>
+## ⚡ Quick Start
+
+Choose the workflow that fits you best:
+
+- **Circuit Designer / Zero-CLI GUI** → Start with **[Option 1: DeepSeek Harness Desktop Studio](#option-1-zero-cli-desktop-studio-recommended)** (bundled runtime, no manual terminal setup).
+- **Power User / Scripted & Multi-Agent** → Start with **[Option 2: Standalone `vh` CLI & Agent Skill](#option-2-standalone-cli--any-coding-agent)**.
+
+---
+
+### Option 1: Zero-CLI Desktop Studio (Recommended)
+
+> **Works with Local Linux, Remote SSH Workstations, or Local VMs.** The plugin bundles a pure-Python `vh` runtime (`dsh-plugin/bin/vh` & `vh.cmd`) so you do not need to pre-install CLI tools on your laptop.
+
+#### 1. Install the Plugin into DeepSeek Harness (`0.4.0-rc.1+`)
+
+1. Download or clone this repository to your computer (e.g., `/path/to/virtuoso-harness`).
+2. Open **DeepSeek Harness Desktop**, start any chat, and paste this one sentence to its built-in assistant:
+
+   ```text
+   Install the local plugin bundle at /path/to/virtuoso-harness/dsh-plugin into my desktop profile.
+   ```
+
+   *(Replace `/path/to/virtuoso-harness` with the actual folder path. DeepSeek Harness's built-in Plugin Manager installs and enables `@local/virtuoso-harness` in place — no terminal or app restart needed.)*
+
+3. Start a new conversation and switch the top-left preset selector to **Virtuoso Engineer**.
+
+<details>
+<summary><b>Prefer installing or uninstalling via CLI instead?</b></summary>
+
+Open DeepSeek Harness Desktop once to initialize your `desktop` profile, **fully quit** the app, and run from the repository root:
+
+```bash
+# Install (if `dsh` is on PATH):
+dsh plugin --profile desktop add "link:$(pwd)/dsh-plugin"
+
+# macOS Desktop app (if `dsh` is not on PATH yet):
+"/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh" \
+  plugin --profile desktop add "link:$(pwd)/dsh-plugin"
+
+# Uninstall later:
+dsh plugin --profile desktop remove @local/virtuoso-harness
+```
+
+*(For `web` or `tui` profiles, replace `desktop` with `web` or `tui`.)*
+
+</details>
+
+#### 2. Connect with One Click (No SSH Commands Required)
+1. Switch to the **Live Stage** tab (3rd view next to *Chat* & *Trajectory*).
+2. Click the primary button **✨ Guided Setup with AI**.
+3. Answer 2–3 plain-language choices (*Local Linux*, *Remote SSH Server*, or *Local VM*). The agent silently probes SSH, Python 3.11+, VNC/window manager, and `cds.lib` / PDKs, starts Virtuoso in GUI mode, and streams the live canvas — **never asking for your password in chat**.
+
+> Already know your SSH host & project path? Expand **`▸ I know the server & directory — connect manually`** at the bottom of the welcome card to connect directly (auto-discovers aliases from `~/.ssh/config`).
+
+#### 3. Try Your First Design Prompt
+Paste any of these into the chat box (or click a starter card on the empty stage):
+
+| Goal | Example Prompt |
+| :--- | :--- |
+| **Explore your PDK & libraries** | *"List the mounted PDKs and existing libraries in this project, explain them briefly, and open a schematic in Live Stage."* |
+| **Analog filter + Bode plot** | *"Build a 10 MHz RC low-pass filter schematic, run a Spectre AC sweep from 100 kHz to 1 GHz, push the interactive Bode plot to Live Stage, and report the exact -3 dB frequency and phase."* |
+| **Full-chain CMOS inverter** | *"Using our available MOS PDK, design a CMOS inverter: create the schematic, verify DC VTC and transient delay with Spectre, generate the layout, and show it live on canvas."* |
+
+#### 4. Switch, Disconnect, or Release Cadence Licenses Anytime
+Use the **top-left Environment Switcher** (`● default ▾`) in Live Stage at any time to:
+- Switch between saved project environments or remove stale local bookmarks (remote files are never touched).
+- Start **✨ Connect New Environment (Guided by AI)** for another server or VM.
+- **Disconnect** cleanly (drops the VNC stream & polling; never silently reconnects).
+- Run **Health Check** (`Virtuoso`, `Spectre`, `strmout`, `VNC`, `KLayout`, `DRC/LVS/PEX`).
+- **Stop Remote Virtuoso (Release License)** with explicit 2-step confirmation.
+
+---
+
+### Option 2: Standalone CLI & Any Coding Agent
+
+#### 1. Install `vh` (Python 3.11+)
+Use [`uv`](https://docs.astral.sh/uv/) on the target EDA machine (and on the client machine if connecting over SSH; keep the same version on both sides):
+
+```bash
+git clone <repo-url> virtuoso-harness
+cd virtuoso-harness
+
 uv venv .venv
 source .venv/bin/activate
-uv pip install -e '.[snap]'
+uv pip install -e '.[snap]'   # includes KLayout + Pillow for layout & waveform PNGs
 ```
 
-仓库的 [site-packages/](site-packages/) 内含 [virtuoso-bridge-lite 1.1.3](https://github.com/Arcadia-1/virtuoso-bridge-lite/tree/4867390a63fcdb3be2abbddf5ed85e79004a3d47) 的完整 Python 运行包和 [MIT 许可证](site-packages/LICENSE)。uv 从这里安装 Bridge，无需额外克隆。使用标准 pip 时请显式指定本地包，运行 `python -m pip install ./site-packages -e '.[snap]'`。其余 Python 依赖仍需从软件源或缓存获取。
+<details>
+<summary><b>Using standard <code>pip</code> or minimal remote install?</b></summary>
 
-在目标机配置好项目的 `cds.lib`、Cadence 环境和许可，进入设计目录启动服务。
+`site-packages/` vendors [`virtuoso-bridge-lite 1.1.3`](site-packages/) (MIT), so no extra clone is needed:
 
-```sh
-cd /path/to/design
-vh daemon start --work-dir "$PWD"
-vh daemon status
-vh inspect libs
+```bash
+# Standard pip with vendored bridge
+python -m pip install ./site-packages -e '.[snap]'
+
+# Minimal headless server install (if KLayout is unavailable on older EDA Linux)
+uv pip install -e .
+uv pip install 'Pillow>=10.1'   # optional: server-side waveform PNG rendering
 ```
 
-本机启动会自动选中该项目。跨机器时，在客户端运行 `vh connect HOST --work-dir /path/to/design`，使用 SSH 配置中的主机别名和服务端实际绝对路径。通过 `--profile NAME` 切换会话。默认输出单行 JSON，加 `--human` 查看摘要。完成后用 `vh daemon stop` 关闭所选服务。
+</details>
 
-## 查询与切图
+#### 2. Start the Daemon & Connect
 
-```sh
-vh inspect cell LIB CELL layout --geo
-vh snap layout LIB CELL layout --roi=-1,0,20,12 --layers 11/0,12/0 --drc=4,5,6,7
-vh sim run rc.scs
-vh sim status ID
-vh sim list ID
-vh sim list ID --analysis dcOp.dc --match 'M1:*' --limit 12
-vh sim query ID 'min(out),max(out)'
-vh snap wave ID in,out --window 0,100ns
+**On the EDA machine** (where `cds.lib`, Cadence tools, and licenses are configured):
+
+```bash
+cd /path/to/your/cadence/project
+
+# Start with live GUI display (TigerVNC + Fluxbox) — omit --display gui for headless mode
+vh daemon start --work-dir "$PWD" --display gui
+
+# Verify connection & libraries
+vh daemon status --human
+vh inspect libs --human
 ```
 
-将 `LIB CELL` 换成实际库与单元，`ID` 换成返回的 `data.run_id`。仿真默认异步提交，兼容旧的 `--detach` 参数。输入为已有的服务端网表或 OCEAN 脚本，需自行确保输入反映最新设计。等任务成功后再查询。PNG 写入客户端当前目录的 `.vh_cache/`。
+**From your laptop over SSH** (after the daemon is running on the EDA workstation):
 
-若 `data.state` 为 `failed`，先看 `data.diagnostic` 中的首条引擎报错，再按需查看服务端 `data.log`。成功后可用 `sim list` 分页查找文件或字段，默认返回 20 个名称及元数据。已知名称可直接查询。
-
-用 `vh sim eval` 在服务端作业目录内运行完整 Python。单个表达式的值直接返回到 `data`。`--file` 读取客户端的 UTF-8 文件，脚本通过 `result` 返回最多 64 KiB 的 JSON 摘要。子进程具备守护进程账户的权限，只执行可信代码。复数增益、相位、0 dB 交越和 OP 组合计算见 [PSF 测量示例](references/psf.md#python-in-the-job-directory)。
-
-```sh
-vh sim eval ID 'op("dcOp.dc")["M1"]["gm"]'
-vh sim eval ID --file ac.py --timeout 30
+```bash
+vh connect <ssh-host-alias> --work-dir /abs/path/to/your/cadence/project
+vh daemon status --human
 ```
 
-- 服务端按需从 PATH 查找工具，可在启动前设置 `VH_VIRTUOSO`、`VH_SPECTRE`、`VH_OCEAN`、`VH_PSF`、`VH_STRMOUT`。独立 Spectre 不启动 Virtuoso。读取二进制 PSF 需要 Cadence `psf`，画波形需要服务端 Pillow。
-- 版图通过 OA 定位已保存视图，由 `strmout` 导出。`--layer-map FILE` 指定服务端 Cadence 层表，`--lyp FILE` 提供 KLayout 名称和配色。默认可设 `VH_LAYER_MAP`、`VH_LYP`。负坐标用 `--roi=-1,...`，多个标注重复 `--drc`。
-- `--render-side auto` 优先在服务端用 `klayout.db` 和 Pillow 渲染。依赖缺失时回退到客户端，临时传输压缩 GDS，出图后清理。仅允许回传 PNG 时用 `remote`，强制客户端渲染用 `local`。老系统可在服务端安装基础包 `uv pip install -e .`，按需另装 `Pillow>=10.1`。
+> Switch between multiple projects with `--profile <name>`. Every command returns machine-parseable single-line JSON by default; add `--human` for compact terminal output. Run `vh daemon stop` when finished to release the Cadence license.
 
-## 录样与验收
+#### 3. First 60 Seconds: Inspect, Edit Safely, Simulate & Plot
 
-在可信的示例项目运行 `vh daemon start --record DIR`，再执行 OA 操作。服务端 `DIR/skill.jsonl` 追加真实桥接输入与输出，`meta.recorded` 表示本次调用是否录样。令牌会遮盖，设计信息仍可能保留。录样、PDK、网表、PSF 和 GDS 留在受控目录。
+```bash
+# 1. Inspect OpenAccess cells, connectivity, and geometry
+vh inspect cell MY_LIB my_amp schematic
+vh inspect cell MY_LIB my_amp layout --geo
+
+# 2. Fork a Scratch workspace (source libraries remain read-only & untouched)
+vh ws fork MY_LIB
+vh edit set-param MY_LIB my_amp schematic M1 w=2u
+vh ws diff --human
+
+# 3. Queue an async Spectre / OCEAN simulation and query PSF results
+vh sim run tb_ac.scs
+vh sim status <RUN_ID> --human
+vh sim list <RUN_ID> --analysis dcOp.dc --match 'M1:*' --limit 12
+vh sim query <RUN_ID> 'min(out),max(out)'
+vh sim eval <RUN_ID> 'op("dcOp.dc")["M1"]["gm"]'
+
+# 4. Generate publication-grade Bode / transient & layout snapshots (.vh_cache/)
+vh snap wave <RUN_ID> out --mode bode --theme light
+vh snap wave <RUN_ID> in,out --window 0,100ns --overlay
+vh snap layout MY_LIB my_amp layout --roi=-1,0,20,12 --drc-report cal.drc.results
+
+# 5. Commit verified changes back to the formal library (or rollback)
+vh ws commit   # or: vh ws rollback
+```
+
+#### 4. Use with Any Coding Agent (Skill Deployment)
+Copy [`SKILL.md`](SKILL.md) together with the entire [`references/`](references/) folder into your agent's skill directory:
+
+```bash
+mkdir -p .agents/skills/virtuoso-harness
+cp SKILL.md .agents/skills/virtuoso-harness/
+cp -R references .agents/skills/virtuoso-harness/
+```
+
+Agents load `SKILL.md` by default and consult focused topic references ([`connection.md`](references/connection.md), [`oa.md`](references/oa.md), [`simulation.md`](references/simulation.md), [`psf.md`](references/psf.md), [`snapshots.md`](references/snapshots.md), [`layout-and-verify.md`](references/layout-and-verify.md), [`eval.md`](references/eval.md)) on demand.
+
+---
+
+<a id="key-capabilities"></a>
+## ✨ Key Capabilities
+
+| Feature | What It Gives You |
+| :--- | :--- |
+| **Live Virtuoso Canvas + 1-Click Take Over** | Real-time RFB stream over SSH (`@novnc/novnc`) with a **Host-side input gate** in Watch mode. Click **Take Over** to edit directly with mouse/keyboard (daemon locks out agent writes with `E_LOCK`), use quick Cadence actions (`Check & Save`, `Fit (f)`, `Undo (u)`, `Library Manager`), and **Save & Hand Back** without restarting Virtuoso. |
+| **Scratch-First OpenAccess Safety** | Every schematic/layout mutation runs inside an isolated OA Scratch library (`vh ws fork`). Inspect structured diffs visually or via `vh ws diff`, then explicitly **Commit** or **Discard** — formal libraries are never silently modified. |
+| **Interactive Bode & Waveform Viewer** | Auto-detects AC complex sweeps (stacked Magnitude dB + Phase deg with `-3 dB` / UGBW / PM markers) vs. transient waveforms, with A/B delta cursors, drag-zoom, Log/Linear axes, `--compare` pre/post-layout overlays, Light/Dark themes, and 2x HiDPI PNG & CSV export. |
+| **Built-In Library Browser & Doctor** | Browse categorized libraries (*Active Draft*, *Design*, *PDK*, *Built-in*) and focus any schematic/layout view in Virtuoso with one click. Run `doctor` anytime to verify Virtuoso, Spectre, `strmout`, VNC, Fluxbox, Pillow, KLayout, and DRC/LVS/PEX. |
+| **Async Simulations & Python PSF Eval** | Spectre, OCEAN, and DRC/LVS/PEX jobs run asynchronously with live status badges and automatic agent follow-up on completion (paused while a human holds control). Run arbitrary Python measurements directly inside the job directory via `vh sim eval`. |
+| **Auto Fallback Layout Rendering** | Streams GDS via `strmout` and renders multi-layer layout PNGs with optional DRC violation boxes (`--render-side auto` prefers remote KLayout and seamlessly falls back to local rendering if remote KLayout is absent). |
+
+---
+
+<a id="architecture"></a>
+## 🏗️ Architecture
+
+```mermaid
+flowchart LR
+  subgraph Desktop["Local Desktop (macOS / Linux / Windows)"]
+    UI["DeepSeek Harness UI<br/>Live Stage · Wave Viewer · Env Switcher"]
+    Host["DSH Host Plugin<br/>RPC /virtuoso · RFB Input Gate · Sim Follow-up"]
+    CLI["Bundled vh CLI<br/>(Pure-Python Stdlib)"]
+    UI <-->|RPC + WebSockets| Host
+    Host --> CLI
+  end
+
+  subgraph Target["EDA Workstation / Local Linux / VM"]
+    Daemon["vh Daemon<br/>OA Scratch Guard · Job Queue · Event Bus"]
+    Bridge["RAMIC Bridge<br/>(virtuoso-bridge-lite)"]
+    Virtuoso["Cadence Virtuoso<br/>OpenAccess + SKILL"]
+    Display["TigerVNC + Fluxbox<br/>Live Fullscreen GUI"]
+    Sim["Spectre / OCEAN<br/>PSF + DRC / LVS / PEX"]
+    KLayout["strmout + KLayout<br/>Multi-Layer GDS Snap"]
+
+    Daemon <--> Bridge <--> Virtuoso
+    Virtuoso --- Display
+    Daemon --> Sim
+    Daemon --> KLayout
+  end
+
+  CLI <-->|Unix Socket or SSH Tunnel| Daemon
+  Host <-.->|SSH Display Tunnel| Display
+```
+
+---
+
+## 🔧 Configuration & Recording
+
+- **Tool Path Overrides**: The daemon discovers Cadence binaries on `PATH` by default. Override explicitly before `vh daemon start` if needed:
+  `VH_VIRTUOSO`, `VH_SPECTRE`, `VH_OCEAN`, `VH_PSF`, `VH_STRMOUT`, `VH_LAYER_MAP`, `VH_LYP`.
+- **Standalone Spectre**: Running Spectre simulations does **not** require launching Virtuoso.
+- **Deterministic SKILL Recording**: Start with `vh daemon start --record DIR` to capture real sanitized SKILL bridge inputs/outputs in `DIR/skill.jsonl` for reproducible regression testing.
+
+---
+
+<a id="repository-layout"></a>
+## 📂 Repository Layout
+
+```text
+virtuoso-harness/
+├── src/virtuoso_harness/      # Core Python package (`vh` CLI, daemon, OA driver, PSF, display, snaps)
+├── dsh-plugin/                # Self-contained DeepSeek Harness plugin (@local/virtuoso-harness)
+│   ├── bin/                   # Zero-install launchers (vh, vh.cmd)
+│   ├── client-src/            # React Live Stage, interactive Bode viewer, drawers, i18n, CSS
+│   ├── client.js              # Pre-built self-contained client bundle (includes @novnc/novnc)
+│   ├── runtime/               # Synced pure-Python runtime copy for zero-install execution
+│   ├── skills/                # virtuoso-harness, virtuoso-workflow, virtuoso-setup
+│   └── cordis.patch.yml       # Virtuoso Engineer preset & tool scoping
+├── site-packages/             # Vendored virtuoso-bridge-lite 1.1.3 (MIT)
+├── references/                # Modular Agent Skill reference manuals
+├── scripts/
+│   ├── sync_dsh_skills.sh     # Sync SKILL.md, references/, and src/ into dsh-plugin/
+│   └── build_dsh_client.mjs   # Rebuild dsh-plugin/client.js via esbuild
+├── docs/
+│   ├── assets/teaser.jpg      # README hero teaser
+│   └── *.md                   # Architecture plans & E2E verification reports
+├── SKILL.md                   # Master Agent Skill definition
+└── pyproject.toml             # Python packaging & ruff lint configuration
+```
+
+### Developer Commands
+
+```bash
+# Sync root SKILL.md, references/, and Python runtime into dsh-plugin/
+./scripts/sync_dsh_skills.sh
+
+# Rebuild the self-contained DSH client bundle (requires esbuild & @novnc/novnc)
+VH_BUILD_TOOLS=/path/to/build-tools node scripts/build_dsh_client.mjs
+```
+
+---
+
+## 🙏 Credits & License
+
+- Bundles [`virtuoso-bridge-lite 1.1.3`](https://github.com/Arcadia-1/virtuoso-bridge-lite) under [`site-packages/`](site-packages/) ([MIT License](site-packages/LICENSE)).
+- Interactive live display powered by [`@novnc/novnc`](https://github.com/novnc/noVNC) bundled inside `dsh-plugin/client.js`.

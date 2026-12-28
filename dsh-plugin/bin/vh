@@ -1,0 +1,34 @@
+#!/bin/sh
+set -eu
+
+plugin_dir=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+repo_venv="$plugin_dir/../.venv/bin/python"
+
+pick_python() {
+  if [ -n "${VH_PYTHON:-}" ] && [ -x "$VH_PYTHON" ]; then
+    printf '%s\n' "$VH_PYTHON"
+    return 0
+  fi
+  if [ -x "$repo_venv" ]; then
+    printf '%s\n' "$repo_venv"
+    return 0
+  fi
+  for cand in python3.13 python3.12 python3.11 python3; do
+    if found=$(command -v "$cand" 2>/dev/null); then
+      printf '%s\n' "$found"
+      return 0
+    fi
+  done
+  return 1
+}
+
+py=$(pick_python) || {
+  echo '{"ok":false,"data":null,"error":{"code":"E_CONN","message":"Python 3.11+ not found for bundled vh client"},"meta":{"cmd":"vh","elapsed_ms":0,"workspace":null,"recorded":false}}'
+  exit 2
+}
+
+if [ -d "$plugin_dir/runtime/virtuoso_harness" ]; then
+  export PYTHONPATH="$plugin_dir/runtime${PYTHONPATH:+:$PYTHONPATH}"
+fi
+
+exec "$py" -m virtuoso_harness "$@"

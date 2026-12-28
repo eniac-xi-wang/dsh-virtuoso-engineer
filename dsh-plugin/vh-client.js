@@ -1,0 +1,1164 @@
+/**
+ * Generic Virtuoso Harness (vh) Host bridge for DeepSeek Harness.
+ *
+ * All EDA operations, SSH profiles, Scratch safety, and display tunnels stay
+ * behind the configured `vh` command. This module keeps zero host-specific or
+ * dependency-specific assumptions.
+ */
+
+import { execFile, spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { existsSync, readdirSync, readFileSync, statSync, unlinkSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { basename, dirname, extname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+
+function vhStateRoot() {
+  if (process.env.VH_STATE_DIR) {
+    return resolve(process.env.VH_STATE_DIR.replace(/^~(?=$|[\\/])/, homedir()));
+  }
+  const xdg = process.env.XDG_STATE_HOME || join(homedir(), '.local', 'state');
+  return join(xdg, 'vh');
+}
+
+const execFileAsync = promisify(execFile);
+const MAX_FRAMES = 40;
+const MAX_PNG_BYTES = 16 * 1024 * 1024;
+const POLL_INTERVAL_MS = 2500;
+const PLUGIN_DIR = dirname(fileURLToPath(import.meta.url));
+export const BUNDLED_BIN_DIR = join(PLUGIN_DIR, 'bin');
+export const BUNDLED_VH_BIN = join(
+  BUNDLED_BIN_DIR,
+  process.platform === 'win32' ? 'vh.cmd' : 'vh',
+);
+
+const CADENCE_BUILTIN_LIBS = new Set([
+  'analogLib',
+  'basic',
+  'cdsDefTechLib',
+  'functional',
+  'US_8ths',
+  'rfLib',
+  'rfExamples',
+  'ahdlLib',
+  'rfTlineLib',
+  'sbaLib',
+  'sample',
+  'sheets',
+  'cdsSymbolicDevice',
+]);
+
+export function discoverSshHosts() {
+  const cfgPath = join(homedir(), '.ssh', 'config');
+  if (!existsSync(cfgPath)) return [];
+  try {
+    const st = statSync(cfgPath);
+    if (!st.isFile() || st.size > 256 * 1024) return [];
+    const lines = readFileSync(cfgPath, 'utf8').split(/\r?\n/);
+    const seen = new Set();
+    const out = [];
+    let current = [];
+    for (const raw of lines) {
+      const line = raw.replace(/#.*$/, '').trim();
+      if (!line) continue;
+      const m = /^(\S+)\s+(.+)$/.exec(line);
+      if (!m) continue;
+      const key = m[1].toLowerCase();
+      const val = m[2].trim();
+      if (key === 'host') {
+        current = [];
+        for (const token of val.split(/\s+/)) {
+          if (!token || /[*?!]/.test(token) || seen.has(token)) continue;
+          seen.add(token);
+          const item = { alias: token, hostname: '', user: '' };
+          out.push(item);
+          current.push(item);
+        }
+      } else if (key === 'match') {
+        current = [];
+      } else if (key === 'hostname' && current.length) {
+        for (const item of current) {
+          if (!item.hostname) item.hostname = val;
+        }
+      } else if (key === 'user' && current.length) {
+        for (const item of current) {
+          if (!item.user) item.user = val;
+        }
+      }
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+export function detectRuntimePython() {
+  if (process.env.VH_PYTHON && existsSync(process.env.VH_PYTHON)) {
+    return process.env.VH_PYTHON;
+  }
+  for (const arg of process.argv || []) {
+    if (typeof arg !== 'string' || !arg.includes('runtime')) continue;
+    for (const rel of [
+      ['dependencies', 'python', 'bin', 'python3'],
+      ['dependencies', 'python', 'python.exe'],
+    ]) {
+      const cand = join(arg, ...rel);
+      if (existsSync(cand)) return cand;
+    }
+  }
+  return '';
+}
+
+function resolveDefaultVhCommand(explicit) {
+  if (explicit) return explicit;
+  if (process.env.VH_BIN) return process.env.VH_BIN;
+  if (existsSync(BUNDLED_VH_BIN)) return BUNDLED_VH_BIN;
+  return 'vh';
+}
+
+function parseLastJson(stdout) {
+  const lines = String(stdout || '')
+    .trim()
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+  for (let i = lines.length - 1; i >= 0; i -= 1) {
+    try {
+      return JSON.parse(lines[i]);
+    } catch {
+      // keep scanning upward
+    }
+  }
+  return null;
+}
+
+function artifactIdFor(filePath) {
+  return createHash('sha1').update(filePath).digest('hex').slice(0, 16);
+}
+
+export class VirtuosoHostService {
+  constructor({
+    vhCommand = '',
+    onFollowup = null,
+    resolveCwd = null,
+    resolveSessionInfo = null,
+    logger = console,
+  } = {}) {
+    this.configuredCommand = resolveDefaultVhCommand(vhCommand);
+    this.runtimePython = detectRuntimePython();
+    this.onFollowup = onFollowup;
+    this.resolveCwd = resolveCwd;
+    this.resolveSessionInfo = resolveSessionInfo;
+    this.logger = logger;
+    this.disposed = false;
+
+    /** @type {Map<string, object>} */
+    this.sessions = new Map();
+    /** @type {Map<string, Set<Function>>} */
+    this.subscribers = new Map();
+    /** @type {Map<string, { refs: number, ready: Promise<object>, close: Function }>} */
+    this.tunnels = new Map();
+    /** @type {Map<string, { path: string, sessionId: string, mtimeMs: number }>} */
+    this.artifacts = new Map();
+    /** @type {Map<string, { sessionId: string, profile: string, inputName: string, state: string, woke: boolean }>} */
+    this.trackedRuns = new Map();
+
+    this.pollTimer = null;
+  }
+
+  _session(sessionId) {
+    const key = String(sessionId || 'default');
+    let state = this.sessions.get(key);
+    if (!state) {
+      state = {
+        sessionId: key,
+        profile: 'default',
+        detached: false,
+        cwd: null,
+        stageMode: 'auto', // 'auto' | 'virtuoso' | 'artifact'
+        activeStageKind: 'virtuoso', // resolved view when stageMode === 'auto'
+        vhAvailable: null,
+        vhVersion: null,
+        daemonOutdated: false,
+        lastError: null,
+        profiles: [],
+        status: null,
+        jobs: [],
+        lastEventSeq: 0,
+        frames: [],
+        seenCacheFiles: new Map(),
+      };
+      this.sessions.set(key, state);
+    }
+    return state;
+  }
+
+  setSessionCwd(sessionId, cwd) {
+    if (!cwd) return;
+    const state = this._session(sessionId);
+    state.cwd = cwd;
+  }
+
+  _childEnv() {
+    const env = { ...process.env };
+    if (this.runtimePython && !env.VH_PYTHON) {
+      env.VH_PYTHON = this.runtimePython;
+    }
+    return env;
+  }
+
+  async _runVh(args, { timeoutMs = 15000, cwd } = {}) {
+    const cmd = this.configuredCommand;
+    try {
+      const { stdout, stderr } = await execFileAsync(cmd, args, {
+        timeout: timeoutMs,
+        maxBuffer: 4 * 1024 * 1024,
+        cwd: cwd || process.cwd(),
+        env: this._childEnv(),
+      });
+      const parsed = parseLastJson(stdout);
+      if (parsed && typeof parsed === 'object') {
+        return { available: true, reply: parsed, stderr: stderr?.trim() || '' };
+      }
+      return {
+        available: true,
+        reply: {
+          ok: false,
+          data: null,
+          error: { code: 'E_CONN', message: stderr?.trim() || 'Invalid JSON from vh' },
+        },
+      };
+    } catch (err) {
+      if (err && (err.code === 'ENOENT' || err.errno === -2)) {
+        return {
+          available: false,
+          reply: {
+            ok: false,
+            data: null,
+            error: {
+              code: 'E_CONN',
+              message: `vh command not found (${cmd}). Ask the agent to run the virtuoso-setup skill.`,
+            },
+          },
+        };
+      }
+      const parsed = parseLastJson(err?.stdout);
+      if (parsed && typeof parsed === 'object') {
+        return { available: true, reply: parsed };
+      }
+      return {
+        available: true,
+        reply: {
+          ok: false,
+          data: null,
+          error: {
+            code: 'E_CONN',
+            message: err?.stderr?.trim() || err?.message || String(err),
+          },
+        },
+      };
+    }
+  }
+
+  _pushFrame(state, frame) {
+    const existingIdx = state.frames.findIndex((item) => item.id === frame.id);
+    if (existingIdx >= 0) {
+      state.frames[existingIdx] = { ...state.frames[existingIdx], ...frame };
+    } else {
+      state.frames.push(frame);
+      if (state.frames.length > MAX_FRAMES) {
+        state.frames.splice(0, state.frames.length - MAX_FRAMES);
+      }
+    }
+    if (frame.kind === 'artifact') {
+      state.activeStageKind = 'artifact';
+    } else if (frame.kind === 'focus' || frame.kind === 'edit' || frame.kind === 'fork' || frame.kind === 'mode') {
+      state.activeStageKind = 'virtuoso';
+    }
+  }
+
+  registerLocalArtifact(sessionId, filePath, { title, caption, kind = 'snap', metadata = {} } = {}) {
+    const state = this._session(sessionId);
+    const abs = resolve(filePath);
+    if (extname(abs).toLowerCase() !== '.png' || !existsSync(abs)) {
+      throw new Error(`Snapshot PNG not found: ${filePath}`);
+    }
+    const stat = statSync(abs);
+    if (!stat.isFile() || stat.size > MAX_PNG_BYTES) {
+      throw new Error(`Invalid or oversized PNG artifact: ${filePath}`);
+    }
+    const id = artifactIdFor(`${abs}:${stat.mtimeMs}`);
+    this.artifacts.set(id, { path: abs, sessionId: state.sessionId, mtimeMs: stat.mtimeMs });
+    this._pushFrame(state, {
+      id: `art-${id}`,
+      ts: stat.mtimeMs / 1000,
+      kind: 'artifact',
+      subkind: kind,
+      title: title || basename(abs),
+      caption: caption || '',
+      artifactId: id,
+      metadata,
+      ...(kind === 'wave' && state.lastWaveSpec ? { waveSpec: state.lastWaveSpec } : {}),
+    });
+    this._notify(state.sessionId);
+    return { artifactId: id, path: abs, bytes: stat.size };
+  }
+
+  readArtifact(sessionId, artifactId) {
+    const entry = this.artifacts.get(String(artifactId || ''));
+    if (!entry || entry.sessionId !== String(sessionId || 'default')) {
+      return null;
+    }
+    if (!existsSync(entry.path)) return null;
+    const bytes = readFileSync(entry.path);
+    return { bytes, contentType: 'image/png', name: basename(entry.path) };
+  }
+
+  _scanCacheDir(state) {
+    if (!state.cwd && typeof this.resolveCwd === 'function') {
+      try {
+        const resolved = this.resolveCwd(state.sessionId);
+        if (resolved) state.cwd = resolved;
+      } catch {
+        // ignore
+      }
+    }
+    if (!state.cwd) return false;
+    const cacheDir = join(state.cwd, '.vh_cache');
+    if (!existsSync(cacheDir)) return false;
+    let changed = false;
+    try {
+      const files = readdirSync(cacheDir)
+        .filter((name) => name.toLowerCase().endsWith('.png'))
+        .map((name) => {
+          const full = join(cacheDir, name);
+          try {
+            const st = statSync(full);
+            return st.isFile() ? { name, full, mtimeMs: st.mtimeMs, size: st.size } : null;
+          } catch {
+            return null;
+          }
+        })
+        .filter(Boolean)
+        .sort((a, b) => a.mtimeMs - b.mtimeMs)
+        .slice(-16);
+
+      for (const item of files) {
+        const prev = state.seenCacheFiles.get(item.full);
+        if (prev === item.mtimeMs) continue;
+        state.seenCacheFiles.set(item.full, item.mtimeMs);
+        if (item.size > MAX_PNG_BYTES) continue;
+        const id = artifactIdFor(`${item.full}:${item.mtimeMs}`);
+        this.artifacts.set(id, { path: item.full, sessionId: state.sessionId, mtimeMs: item.mtimeMs });
+        this._pushFrame(state, {
+          id: `art-${id}`,
+          ts: item.mtimeMs / 1000,
+          kind: 'artifact',
+          subkind: item.name.includes('wave') ? 'wave' : item.name.includes('layout') ? 'layout' : 'snap',
+          title: item.name,
+          caption: 'Local .vh_cache snapshot',
+          artifactId: id,
+          metadata: { size: item.size },
+        });
+        changed = true;
+      }
+    } catch {
+      // ignore transient cache dir read errors
+    }
+    return changed;
+  }
+
+  async refreshSession(sessionId, { includeProfiles = false } = {}) {
+    const state = this._session(sessionId);
+
+    if (includeProfiles || state.profiles.length === 0) {
+      const profRes = await this._runVh(['daemon', 'profiles'], { timeoutMs: 8000 });
+      state.vhAvailable = profRes.available;
+      if (!profRes.available) {
+        state.lastError = profRes.reply.error?.message || 'vh unavailable';
+        state.status = null;
+        return this.snapshot(sessionId);
+      }
+      if (profRes.reply.ok && profRes.reply.data) {
+        state.vhVersion = profRes.reply.data.version || null;
+        state.profiles = profRes.reply.data.profiles || [];
+        if (
+          !state.detached &&
+          state.profiles.length > 0 &&
+          !state.profiles.some((p) => p.profile === state.profile)
+        ) {
+          state.profile = state.profiles[0].profile;
+        }
+      }
+    }
+
+    if (state.detached) {
+      state.status = null;
+      state.lastError = null;
+      return this.snapshot(sessionId);
+    }
+
+    if (state.profiles.length === 0) {
+      state.status = null;
+      state.daemonOutdated = false;
+      state.lastError = null;
+      return this.snapshot(sessionId);
+    }
+
+    const pArgs = ['--profile', state.profile];
+    const [statusRes, jobsRes, eventsRes] = await Promise.all([
+      this._runVh([...pArgs, 'daemon', 'status'], { timeoutMs: 10000 }),
+      this._runVh([...pArgs, 'daemon', 'jobs', '--limit', '25'], { timeoutMs: 10000 }),
+      this._runVh([...pArgs, 'daemon', 'events', '--since', String(state.lastEventSeq), '--limit', '50'], {
+        timeoutMs: 10000,
+      }),
+    ]);
+
+    state.vhAvailable = statusRes.available;
+    if (!statusRes.available) {
+      state.lastError = statusRes.reply.error?.message || 'vh unavailable';
+      state.status = null;
+      return this.snapshot(sessionId);
+    }
+
+    if (statusRes.reply.ok) {
+      state.status = statusRes.reply.data;
+      state.lastError = null;
+      const missingNewApi =
+        Boolean(statusRes.reply.data?.running) &&
+        (!statusRes.reply.data?.version ||
+          String(jobsRes.reply.error?.message || '').includes('Unknown method') ||
+          String(eventsRes.reply.error?.message || '').includes('Unknown method'));
+      state.daemonOutdated = missingNewApi;
+    } else {
+      state.status = null;
+      state.daemonOutdated = false;
+      state.lastError = statusRes.reply.error?.message || 'Unable to query daemon status';
+    }
+
+    if (jobsRes.reply.ok && jobsRes.reply.data) {
+      state.jobs = jobsRes.reply.data.jobs || [];
+      this._processTrackedRuns(state);
+    } else if (state.daemonOutdated) {
+      // Fallback for older 0.1.0 daemons: poll explicitly tracked run_ids via `sim status`.
+      await this._pollTrackedLegacyRuns(state, pArgs);
+    }
+
+    if (eventsRes.reply.ok && eventsRes.reply.data) {
+      const evs = eventsRes.reply.data.events || [];
+      for (const ev of evs) {
+        state.lastEventSeq = Math.max(state.lastEventSeq, Number(ev.seq || 0));
+        const evData = ev.data || {};
+        const waveSpec =
+          ev.kind === 'snap.wave' && evData.run_id && evData.signals
+            ? {
+                runId: evData.run_id,
+                signals: evData.signals,
+                analysis: evData.analysis || undefined,
+                window: evData.window || undefined,
+                compare: evData.compare || undefined,
+                mode: evData.mode || 'auto',
+                xScale: evData.x_scale || 'auto',
+                overlay: Boolean(evData.overlay),
+              }
+            : null;
+        if (waveSpec) {
+          state.lastWaveSpec = waveSpec;
+        }
+        this._pushFrame(state, {
+          id: `ev-${ev.seq}`,
+          ts: ev.ts || Date.now() / 1000,
+          kind: ev.kind,
+          title: ev.summary || ev.kind,
+          caption: ev.kind,
+          data: evData,
+          ...(waveSpec ? { waveSpec } : {}),
+        });
+      }
+    }
+
+    this._scanCacheDir(state);
+    return this.snapshot(sessionId);
+  }
+
+  async _pollTrackedLegacyRuns(state, pArgs) {
+    const legacyJobs = [];
+    for (const [runId, tracked] of this.trackedRuns.entries()) {
+      if (tracked.sessionId !== state.sessionId) continue;
+      const res = await this._runVh([...pArgs, 'sim', 'status', runId], { timeoutMs: 8000 });
+      if (res.reply.ok && res.reply.data) {
+        legacyJobs.push({
+          ...res.reply.data,
+          input_name: res.reply.data.input_name || tracked.inputName || runId,
+        });
+      }
+    }
+    if (legacyJobs.length > 0) {
+      state.jobs = legacyJobs;
+      this._processTrackedRuns(state);
+    }
+  }
+
+  _processTrackedRuns(state) {
+    const byId = new Map(state.jobs.map((job) => [job.run_id, job]));
+    for (const [runId, tracked] of this.trackedRuns.entries()) {
+      if (tracked.sessionId !== state.sessionId) continue;
+      const job = byId.get(runId);
+      if (!job) continue;
+      const prev = tracked.state;
+      tracked.state = job.state;
+      const terminal = job.state === 'succeeded' || job.state === 'failed' || job.state === 'unknown';
+      if (!terminal || tracked.woke) continue;
+
+      const isHumanMode = state.status?.control_mode === 'human';
+      if (isHumanMode) {
+        // M5 rule: never wake Agent while Human holds control; retain pending until handback.
+        continue;
+      }
+
+      tracked.woke = true;
+      if (prev !== job.state) {
+        this._pushFrame(state, {
+          id: `sim-done-${runId}`,
+          ts: job.finished_at || Date.now() / 1000,
+          kind: 'sim.done',
+          title: `Simulation ${job.input_name || runId}: ${job.state}`,
+          caption: job.diagnostic || job.error || `run_id=${runId}`,
+          data: job,
+        });
+      }
+      if (typeof this.onFollowup === 'function') {
+        const detail = job.diagnostic || job.error || '';
+        const summaryLine = job.summary ? `summary: ${JSON.stringify(job.summary)}\n` : '';
+        const text =
+          `[Virtuoso Harness background job finished]\n` +
+          `run_id: ${runId}\n` +
+          `engine: ${job.engine || 'spectre'}\n` +
+          `input: ${job.input_name || '(unknown)'}\n` +
+          `state: ${job.state}\n` +
+          (detail ? `diagnostic: ${detail}\n` : '') +
+          summaryLine +
+          `Inspect results with vh sim status/list/eval/snap on profile "${state.profile}" and report verified conclusions.`;
+        Promise.resolve(this.onFollowup(state.sessionId, text)).catch((err) => {
+          this.logger.warn?.('virtuoso-harness: followup failed', err);
+        });
+      }
+    }
+  }
+
+  trackSimRun(sessionId, runId, { profile, inputName = '' } = {}) {
+    const state = this._session(sessionId);
+    if (profile) state.profile = profile;
+    this.trackedRuns.set(String(runId), {
+      sessionId: state.sessionId,
+      profile: state.profile,
+      inputName,
+      state: 'queued',
+      woke: false,
+    });
+    this._ensurePoller();
+    this._notify(state.sessionId);
+    return { run_id: String(runId), sessionId: state.sessionId, profile: state.profile };
+  }
+
+  async selectProfile(sessionId, profile) {
+    const state = this._session(sessionId);
+    state.profile = String(profile || 'default');
+    state.detached = false;
+    state.lastEventSeq = 0;
+    state.frames = [];
+    state.seenCacheFiles.clear();
+    const snap = await this.refreshSession(sessionId, { includeProfiles: true });
+    this._notify(state.sessionId);
+    return snap;
+  }
+
+  async detachSession(sessionId) {
+    const state = this._session(sessionId);
+    const prevProfile = state.profile;
+    state.detached = true;
+    state.status = null;
+    state.lastError = null;
+    state.daemonOutdated = false;
+    state.jobs = [];
+    state.frames = [];
+    state.lastEventSeq = 0;
+    state.stageMode = 'auto';
+    state.activeStageKind = 'virtuoso';
+    // Close cached display tunnel if no other attached session uses it
+    const stillUsed = [...this.sessions.values()].some(
+      (s) => s.sessionId !== state.sessionId && !s.detached && s.profile === prevProfile,
+    );
+    if (!stillUsed && this.tunnels.has(prevProfile)) {
+      try {
+        this.tunnels.get(prevProfile)?.close?.();
+      } catch {
+        // ignore
+      }
+      this.tunnels.delete(prevProfile);
+    }
+    const snap = await this.refreshSession(sessionId, { includeProfiles: true });
+    this._notify(state.sessionId);
+    return snap;
+  }
+
+  async removeProfile(sessionId, profile) {
+    const target = String(profile || '').trim();
+    if (!target || target.startsWith('.') || target.includes('..') || !/^[\w.-]+$/.test(target)) {
+      throw new Error('Invalid profile name');
+    }
+    const root = vhStateRoot();
+    const filePath = join(root, `${target}.json`);
+    if (existsSync(filePath)) {
+      unlinkSync(filePath);
+    }
+    const state = this._session(sessionId);
+    if (state.profile === target) {
+      return this.detachSession(sessionId);
+    }
+    const snap = await this.refreshSession(sessionId, { includeProfiles: true });
+    this._notify(state.sessionId);
+    return snap;
+  }
+
+  async stopDaemon(sessionId) {
+    const state = this._session(sessionId);
+    if (state.detached || !state.profile) {
+      throw new Error('No active connected environment');
+    }
+    const res = await this._runVh(['--profile', state.profile, 'daemon', 'stop'], {
+      timeoutMs: 30000,
+    });
+    if (!res.reply.ok) {
+      throw new Error(res.reply.error?.message || 'Failed to stop remote Virtuoso daemon');
+    }
+    return this.detachSession(sessionId);
+  }
+
+  async connectTarget(sessionId, { host, workDir, profile } = {}) {
+    const state = this._session(sessionId);
+    const targetHost = String(host || '').trim();
+    const targetDir = String(workDir || '').trim();
+    const targetProfile = String(profile || (targetHost === 'local' ? 'local' : targetHost) || 'default')
+      .replace(/[^A-Za-z0-9_.-]/g, '-');
+    if (!targetHost) throw new Error('SSH host (or "local") is required');
+
+    if (targetHost === 'local') {
+      let resolvedDir = targetDir || state.cwd || '';
+      if (!resolvedDir && typeof this.resolveCwd === 'function') {
+        try {
+          resolvedDir = this.resolveCwd(state.sessionId) || '';
+        } catch {
+          resolvedDir = '';
+        }
+      }
+      resolvedDir = resolvedDir || process.cwd();
+      // Auto-bootstrap a local GUI daemon when connecting to "local" (safe if already running).
+      let res = await this._runVh(
+        ['--profile', targetProfile, 'daemon', 'start', '--work-dir', resolvedDir, '--display', 'gui'],
+        { timeoutMs: 30000, cwd: resolvedDir },
+      );
+      if (!res.reply.ok) {
+        // Fall back to attaching to an already-running local daemon (e.g. headless mode) without disrupting it.
+        const fallback = await this._runVh(
+          ['--profile', targetProfile, 'connect', 'local', '--work-dir', resolvedDir],
+          { timeoutMs: 25000, cwd: resolvedDir },
+        );
+        if (fallback.reply.ok) {
+          res = fallback;
+        }
+      }
+      if (!res.reply.ok) {
+        throw new Error(res.reply.error?.message || 'Failed to start or connect local Virtuoso daemon');
+      }
+    } else {
+      const args = ['--profile', targetProfile, 'connect', targetHost];
+      if (targetDir) args.push('--work-dir', targetDir);
+      const res = await this._runVh(args, { timeoutMs: 25000 });
+      if (!res.reply.ok) {
+        throw new Error(res.reply.error?.message || 'Connection failed');
+      }
+    }
+
+    state.profile = targetProfile;
+    state.detached = false;
+    state.lastEventSeq = 0;
+    state.frames = [];
+    state.seenCacheFiles.clear();
+    const snap = await this.refreshSession(sessionId, { includeProfiles: true });
+    this._notify(state.sessionId);
+    return snap;
+  }
+
+  async bindSession(sessionId, { profile, cwd } = {}) {
+    const state = this._session(sessionId);
+    if (cwd) state.cwd = cwd;
+    if (profile) {
+      state.profile = String(profile);
+      state.lastEventSeq = 0;
+    }
+    state.detached = false;
+    const snap = await this.refreshSession(sessionId, { includeProfiles: true });
+    this._notify(state.sessionId);
+    return snap;
+  }
+
+  setStageMode(sessionId, mode) {
+    const state = this._session(sessionId);
+    if (mode === 'auto' || mode === 'virtuoso' || mode === 'artifact') {
+      state.stageMode = mode;
+      this._notify(state.sessionId);
+    }
+    return this.snapshot(sessionId);
+  }
+
+  async setMode(
+    sessionId,
+    { mode, autoFollow, saveUnsaved = false, discardUnsaved = false, notifyAgent = false } = {},
+  ) {
+    const state = this._session(sessionId);
+    const args = ['--profile', state.profile, 'daemon', 'mode'];
+    if (mode === 'agent' || mode === 'human') {
+      args.push(mode, '--controller', state.sessionId);
+    }
+    if (typeof autoFollow === 'boolean') {
+      args.push('--auto-follow', autoFollow ? 'on' : 'off');
+    }
+    if (saveUnsaved) {
+      args.push('--save-unsaved');
+    }
+    if (discardUnsaved) {
+      args.push('--discard-unsaved');
+    }
+    const res = await this._runVh(args, { timeoutMs: 45000 });
+    if (!res.reply.ok) {
+      throw new Error(res.reply.error?.message || 'Mode switch failed');
+    }
+    const snap = await this.refreshSession(sessionId);
+    this._notify(state.sessionId);
+
+    if (mode === 'agent' && notifyAgent && typeof this.onFollowup === 'function') {
+      const msg =
+        `[Virtuoso Harness human handback]\n` +
+        `Human control ended on profile "${state.profile}". ` +
+        `Run \`vh daemon status\` and \`vh ws diff\` before relying on or editing the current Scratch state.`;
+      Promise.resolve(this.onFollowup(state.sessionId, msg)).catch(() => {});
+    }
+    return snap;
+  }
+
+  async switchToGui(sessionId) {
+    const state = this._session(sessionId);
+    const res = await this._runVh(
+      ['--profile', state.profile, 'daemon', 'start', '--display', 'gui', '--restart-display'],
+      { timeoutMs: 60000 },
+    );
+    if (!res.reply.ok) {
+      throw new Error(res.reply.error?.message || 'Failed to switch Virtuoso to GUI mode');
+    }
+    await this._runVh(['--profile', state.profile, 'daemon', 'display', 'status', '--ensure'], {
+      timeoutMs: 90000,
+    });
+    const snap = await this.refreshSession(sessionId, { includeProfiles: true });
+    this._notify(state.sessionId);
+    return snap;
+  }
+
+  async runGuiAction(sessionId, action) {
+    const state = this._session(sessionId);
+    if (!['fit', 'check_save', 'undo', 'lib_manager'].includes(action)) {
+      throw new Error(`Unsupported GUI action: ${action}`);
+    }
+    const res = await this._runVh(
+      ['--profile', state.profile, 'daemon', 'display', 'status', '--gui-action', action],
+      { timeoutMs: 30000 },
+    );
+    if (!res.reply.ok) {
+      throw new Error(res.reply.error?.message || `GUI action ${action} failed`);
+    }
+    const snap = await this.refreshSession(sessionId);
+    this._notify(state.sessionId);
+    return { action, result: res.reply.data?.gui_action || null, state: snap };
+  }
+
+  async listLibraries(sessionId) {
+    const state = this._session(sessionId);
+    const res = await this._runVh(['--profile', state.profile, 'inspect', 'libs'], {
+      timeoutMs: 45000,
+    });
+    if (!res.reply.ok || !res.reply.data) {
+      throw new Error(res.reply.error?.message || 'Failed to list OA libraries');
+    }
+    const scratchName = state.status?.workspace || '';
+    const libs = (res.reply.data.libs || []).map((item) => {
+      const name = String(item.name || '');
+      const tech = item.tech || null;
+      let category = 'user';
+      if (scratchName && name === scratchName) {
+        category = 'scratch';
+      } else if (CADENCE_BUILTIN_LIBS.has(name)) {
+        category = 'builtin';
+      } else if (
+        (tech && tech === name) ||
+        /(pdk|tsmc|smic|sky130|gf180|umc|csmc|ihp|asap|freepdk|tech)/i.test(name)
+      ) {
+        category = 'pdk';
+      }
+      return { name, tech, category };
+    });
+    return { libs, scratch: scratchName || null };
+  }
+
+  async listCells(sessionId, lib) {
+    const state = this._session(sessionId);
+    if (!lib) throw new Error('Library name is required');
+    const res = await this._runVh(['--profile', state.profile, 'inspect', 'cells', String(lib)], {
+      timeoutMs: 30000,
+    });
+    if (!res.reply.ok || !res.reply.data) {
+      throw new Error(res.reply.error?.message || `Failed to list cells in ${lib}`);
+    }
+    return { lib: String(lib), cells: res.reply.data.cells || [] };
+  }
+
+  async wsDiff(sessionId) {
+    const state = this._session(sessionId);
+    const res = await this._runVh(['--profile', state.profile, 'ws', 'diff'], { timeoutMs: 30000 });
+    if (!res.reply.ok) {
+      throw new Error(res.reply.error?.message || 'Failed to inspect draft changes');
+    }
+    return res.reply.data;
+  }
+
+  async wsCommit(sessionId, { force = false } = {}) {
+    const state = this._session(sessionId);
+    const args = ['--profile', state.profile, 'ws', 'commit'];
+    if (force) args.push('--force');
+    const res = await this._runVh(args, { timeoutMs: 60000 });
+    if (!res.reply.ok) {
+      throw new Error(res.reply.error?.message || 'Failed to save draft to source library');
+    }
+    const snap = await this.refreshSession(sessionId, { includeProfiles: true });
+    this._notify(state.sessionId);
+    return { result: res.reply.data, state: snap };
+  }
+
+  async wsRollback(sessionId) {
+    const state = this._session(sessionId);
+    const res = await this._runVh(['--profile', state.profile, 'ws', 'rollback'], {
+      timeoutMs: 30000,
+    });
+    if (!res.reply.ok) {
+      throw new Error(res.reply.error?.message || 'Failed to discard draft');
+    }
+    const snap = await this.refreshSession(sessionId, { includeProfiles: true });
+    this._notify(state.sessionId);
+    return { result: res.reply.data, state: snap };
+  }
+
+  listSshHosts() {
+    return discoverSshHosts();
+  }
+
+  async focusView(sessionId, { lib, cell, view, inst } = {}) {
+    const state = this._session(sessionId);
+    const args = ['--profile', state.profile, 'daemon', 'focus', lib, cell, view];
+    if (inst) args.push('--inst', inst);
+    const res = await this._runVh(args, { timeoutMs: 30000 });
+    if (!res.reply.ok) {
+      throw new Error(res.reply.error?.message || 'Focus view failed');
+    }
+    const snap = await this.refreshSession(sessionId);
+    this._notify(state.sessionId);
+    return snap;
+  }
+
+  async getWaveData(sessionId, { runId, signals, analysis, window, compare, mode, xScale, overlay } = {}) {
+    const state = this._session(sessionId);
+    if (!runId || !signals) throw new Error('runId and signals are required');
+    const args = [
+      '--profile',
+      state.profile,
+      'snap',
+      'wave',
+      String(runId),
+      String(signals),
+      '--format',
+      'json',
+    ];
+    if (analysis) args.push('--analysis', String(analysis));
+    if (window) args.push('--window', String(window));
+    if (compare) args.push('--compare', String(compare));
+    if (mode) args.push('--mode', String(mode));
+    if (xScale) args.push('--x-scale', String(xScale));
+    if (overlay) args.push('--overlay');
+    const res = await this._runVh(args, { timeoutMs: 25000 });
+    if (!res.reply.ok || !res.reply.data) {
+      throw new Error(res.reply.error?.message || 'Failed to load interactive wave data');
+    }
+    return res.reply.data;
+  }
+
+  async runDoctor(sessionId) {
+    const state = this._session(sessionId);
+    const res = await this._runVh(['--profile', state.profile, 'daemon', 'doctor'], { timeoutMs: 15000 });
+    if (!res.reply.ok) {
+      throw new Error(res.reply.error?.message || 'Doctor check failed');
+    }
+    return res.reply.data;
+  }
+
+  isHumanControlFor(sessionId) {
+    const state = this.sessions.get(String(sessionId || 'default'));
+    return state?.status?.control_mode === 'human' && state?.status?.controller === state.sessionId;
+  }
+
+  async openDisplayTunnel(sessionId) {
+    const state = this._session(sessionId);
+    const profile = state.profile;
+    let entry = this.tunnels.get(profile);
+
+    if (!entry) {
+      const child = spawn(
+        this.configuredCommand,
+        ['--profile', profile, 'daemon', 'display', 'tunnel', '--ensure'],
+        { stdio: ['pipe', 'pipe', 'pipe'], env: this._childEnv() },
+      );
+      child.stdin?.on('error', () => {});
+      child.stdout?.on('error', () => {});
+      child.stderr?.on('error', () => {});
+
+      let closed = false;
+      const cleanup = () => {
+        if (closed) return;
+        closed = true;
+        if (this.tunnels.get(profile) === entry) {
+          this.tunnels.delete(profile);
+        }
+        try {
+          if (child.stdin && !child.stdin.destroyed && !child.stdin.writableEnded) {
+            child.stdin.end();
+          }
+        } catch {
+          // ignore
+        }
+        setTimeout(() => {
+          try {
+            if (!child.killed) child.kill('SIGTERM');
+          } catch {
+            // ignore
+          }
+        }, 1500).unref();
+      };
+
+      const ready = new Promise((resolveReady, rejectReady) => {
+        let outBuf = '';
+        let errBuf = '';
+        let settled = false;
+        const timer = setTimeout(() => {
+          if (!settled) {
+            settled = true;
+            cleanup();
+            rejectReady(new Error(`Display tunnel timed out: ${errBuf.trim() || 'no response'}`));
+          }
+        }, 90000);
+
+        child.stderr.on('data', (chunk) => {
+          errBuf += chunk.toString('utf8');
+        });
+        child.stdout.on('data', (chunk) => {
+          if (settled) return;
+          outBuf += chunk.toString('utf8');
+          const nl = outBuf.indexOf('\n');
+          if (nl < 0) return;
+          const line = outBuf.slice(0, nl).trim();
+          settled = true;
+          clearTimeout(timer);
+          try {
+            const msg = JSON.parse(line);
+            if (!msg.ok || !msg.data?.local_socket) {
+              cleanup();
+              rejectReady(new Error(msg.error?.message || 'Display tunnel failed'));
+              return;
+            }
+            resolveReady(msg.data);
+          } catch (exc) {
+            cleanup();
+            rejectReady(exc);
+          }
+        });
+        child.on('error', (exc) => {
+          if (!settled) {
+            settled = true;
+            clearTimeout(timer);
+            cleanup();
+            rejectReady(exc);
+          }
+        });
+        child.on('exit', (code) => {
+          cleanup();
+          if (!settled) {
+            settled = true;
+            clearTimeout(timer);
+            rejectReady(new Error(`Display tunnel exited (${code}): ${errBuf.trim()}`));
+          }
+        });
+      });
+
+      entry = { refs: 0, ready, close: cleanup };
+      this.tunnels.set(profile, entry);
+    }
+
+    entry.refs += 1;
+    try {
+      const info = await entry.ready;
+      let released = false;
+      return {
+        localSocket: info.local_socket,
+        info,
+        release: () => {
+          if (released) return;
+          released = true;
+          entry.refs -= 1;
+          if (entry.refs <= 0) {
+            entry.close();
+          }
+        },
+      };
+    } catch (err) {
+      entry.refs -= 1;
+      if (entry.refs <= 0) entry.close();
+      throw err;
+    }
+  }
+
+  snapshot(sessionId) {
+    const state = this._session(sessionId);
+    const daemonVersion = state.status?.version || null;
+    const versionMismatch = Boolean(
+      state.daemonOutdated ||
+        (state.vhVersion && daemonVersion && state.vhVersion !== daemonVersion),
+    );
+    let sessionInfo = null;
+    if (typeof this.resolveSessionInfo === 'function') {
+      try {
+        sessionInfo = this.resolveSessionInfo(state.sessionId) || null;
+      } catch {
+        sessionInfo = null;
+      }
+    }
+    return {
+      sessionId: state.sessionId,
+      vhAvailable: state.vhAvailable,
+      vhVersion: state.vhVersion,
+      daemonVersion,
+      daemonOutdated: Boolean(state.daemonOutdated),
+      versionMismatch,
+      lastError: state.lastError,
+      profile: state.profile,
+      detached: Boolean(state.detached),
+      profiles: state.profiles,
+      sshHosts: discoverSshHosts(),
+      hasActiveAgent: Boolean(sessionInfo?.hasActiveAgent),
+      presetId: sessionInfo?.presetId || null,
+      isVirtuosoPreset:
+        sessionInfo?.isVirtuosoPreset !== undefined ? sessionInfo.isVirtuosoPreset : null,
+      status: state.status,
+      jobs: state.jobs,
+      stageMode: state.stageMode,
+      activeStageKind: state.stageMode === 'auto' ? state.activeStageKind : state.stageMode,
+      frames: state.frames,
+    };
+  }
+
+  subscribe(sessionId, listener) {
+    const key = String(sessionId || 'default');
+    let set = this.subscribers.get(key);
+    if (!set) {
+      set = new Set();
+      this.subscribers.set(key, set);
+    }
+    set.add(listener);
+    this._ensurePoller();
+    return () => {
+      set.delete(listener);
+      if (set.size === 0) this.subscribers.delete(key);
+      this._maybeStopPoller();
+    };
+  }
+
+  _notify(sessionId) {
+    const key = String(sessionId || 'default');
+    const set = this.subscribers.get(key);
+    if (!set || set.size === 0) return;
+    const snap = this.snapshot(key);
+    for (const listener of [...set]) {
+      try {
+        listener(snap);
+      } catch {
+        // ignore subscriber errors
+      }
+    }
+  }
+
+  _ensurePoller() {
+    if (this.disposed || this.pollTimer) return;
+    this.pollTimer = setInterval(() => {
+      this._pollTick().catch(() => {});
+    }, POLL_INTERVAL_MS);
+    this.pollTimer.unref?.();
+  }
+
+  _maybeStopPoller() {
+    const hasTracked = [...this.trackedRuns.values()].some((r) => !r.woke);
+    if (this.subscribers.size === 0 && !hasTracked && this.pollTimer) {
+      clearInterval(this.pollTimer);
+      this.pollTimer = null;
+    }
+  }
+
+  async _pollTick() {
+    if (this.disposed) return;
+    const activeIds = new Set(this.subscribers.keys());
+    for (const tracked of this.trackedRuns.values()) {
+      if (!tracked.woke) activeIds.add(tracked.sessionId);
+    }
+    for (const sessionId of activeIds) {
+      const state = this.sessions.get(sessionId);
+      if (state?.detached) continue;
+      const before = JSON.stringify(this.snapshot(sessionId));
+      await this.refreshSession(sessionId);
+      const after = JSON.stringify(this.snapshot(sessionId));
+      if (before !== after) {
+        this._notify(sessionId);
+      }
+    }
+    this._maybeStopPoller();
+  }
+
+  dispose() {
+    this.disposed = true;
+    if (this.pollTimer) {
+      clearInterval(this.pollTimer);
+      this.pollTimer = null;
+    }
+    for (const entry of this.tunnels.values()) {
+      entry.close();
+    }
+    this.tunnels.clear();
+    this.subscribers.clear();
+    this.trackedRuns.clear();
+    this.artifacts.clear();
+  }
+}
+
+let activeHostService = null;
+
+export function setActiveHostService(service) {
+  activeHostService = service;
+}
+
+export function getActiveHostService() {
+  return activeHostService;
+}

@@ -42,13 +42,34 @@ def diagnostics(log):
     return error, detail or (fallback and fallback[:512])
 
 
-def command(source, directory, args):
+def command(source, directory, args, *, engine="auto"):
+    selected = (engine or "auto").lower()
+    suffix = source.suffix.lower()
+    if selected == "auto":
+        if suffix in {".ocn", ".ocean", ".il"}:
+            selected = "ocean"
+        elif suffix in {".drc", ".calibre", ".rs"}:
+            selected = "drc"
+        elif suffix == ".lvs":
+            selected = "lvs"
+        elif suffix in {".pex", ".xrc"}:
+            selected = "pex"
+        else:
+            selected = "spectre"
+
+    if selected in {"drc", "lvs", "pex"}:
+        from . import verify_runner
+
+        return selected, verify_runner.build_command(selected, source, directory, tuple(args))
+
     if any(
         arg.split("=", 1)[0] in {"-format", "-raw", "+log", "-restore", "-replay"} for arg in args
     ):
         raise ValueError("Output format, results directory and script are managed by vh")
-    if source.suffix.lower() in {".ocn", ".ocean", ".il"}:
+    if selected == "ocean":
         return "ocean", [os.getenv("VH_OCEAN", "ocean"), "-nograph", "-restore", str(source), *args]
+    if selected != "spectre":
+        raise ValueError(f"Unsupported engine: {selected}")
     from virtuoso_bridge.spectre.runner import _build_spectre_argv
 
     return "spectre", _build_spectre_argv(
@@ -72,7 +93,7 @@ def execute(directory, command, slot, engine):
             pass_fds=(slot,),
             env=dict(os.environ, VH_JOB_DIR=str(directory), VH_RAW_DIR=str(directory / "raw")),
         )
-    if proc.returncode == 0 and engine == "spectre":
+    if proc.returncode == 0 and engine in {"spectre", "drc", "lvs", "pex"}:
         return 0, None, None
     error, diagnostic = diagnostics(log)
     if proc.returncode and not error:

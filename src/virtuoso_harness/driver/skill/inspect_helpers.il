@@ -134,9 +134,11 @@ procedure(vhFork(src only dst root)
         cells = if(only then list(ddGetObj(src only)) else ddGetObj(src)~>cells)
         unless(car(cells) vhFail("E_SANDBOX" "No source cells found"))
         scratch = ddCreateLib(dst strcat(root "/" dst))
-        unless(scratch && tech && techBindTechFile(scratch tech)
-            && techGetTechLibName(scratch) == tech
-          vhFail("E_SANDBOX" "Cannot bind source technology to Scratch"))
+        unless(scratch
+          vhFail("E_SANDBOX" "Cannot create Scratch library"))
+        when(tech && tech != ""
+          unless(techBindTechFile(scratch tech) && techGetTechLibName(scratch) == tech
+            vhFail("E_SANDBOX" "Cannot bind source technology to Scratch")))
         foreach(c cells
           foreach(v c~>views
             master = ddGetObj(src c~>name v~>name "*")
@@ -299,17 +301,278 @@ procedure(vhEditView(lib cell view changes)
   )
 )
 
+vhPreviewWin = nil
+vhSavedBBox = nil
+
+procedure(vhGuiActive()
+  car(errset(hiGraphicMode() nil))
+)
+
+procedure(vhGraphicWindows()
+  setof(w hiGetWindowList() car(errset(hiGetWindowType(w) nil)) == "graphics")
+)
+
+procedure(vhValidWin(w)
+  w && windowp(w) && member(w hiGetWindowList())
+)
+
+procedure(vhViewType(lib cell view)
+  let((cv vt)
+    cv = car(errset(dbOpenCellViewByType(lib cell view "" "r") nil))
+    when(cv
+      vt = cv~>cellViewType
+      errset(dbClose(cv) nil))
+    cond(
+      (stringp(vt) && vt != "" vt)
+      (view == "schematic" "schematic")
+      (view == "layout" "maskLayout")
+      (view == "symbol" "schematicSymbol")
+      (t ""))
+  )
+)
+
+procedure(vhFindWin(lib cell view)
+  car(setof(w vhGraphicWindows()
+    let((c) c = car(errset(geGetEditCellView(w) nil))
+      c && c~>libName == lib && c~>cellName == cell && c~>viewName == view)))
+)
+
+procedure(vhFitWindow(win)
+  let((box w h cv)
+    when(vhValidWin(win)
+      errset(hiRaiseWindow(win) nil)
+      when(getShellEnvVar("VH_WM_ACTIVE") != "1"
+        box = car(errset(hiGetMaxScreenCoords() nil))
+        when(box && listp(box) && length(box) == 2
+          w = car(box)
+          h = cadr(box)
+          when(numberp(w) && numberp(h) && w > 300 && h > 200
+            errset(hiResizeWindow(win list(0:0 w:h)) nil))))
+      cv = car(errset(geGetEditCellView(win) nil))
+      when(cv && cv~>cellViewType == "maskLayout"
+        if(isCallable('leSetStopLevelToMaxHierDepth)
+          then errset(leSetStopLevelToMaxHierDepth(win) nil)
+          else errset(win~>stopLevel = 31 nil)))
+      errset(hiZoomAbsoluteScale(win 0.92) nil)
+      errset(hiRedraw(win) nil)
+      t)
+  )
+)
+
+procedure(vhCloseLibViews(lib)
+  let((cv)
+    when(vhGuiActive()
+      foreach(w vhGraphicWindows()
+        cv = car(errset(geGetEditCellView(w) nil))
+        when(cv && cv~>libName == lib
+          when(w == vhPreviewWin vhPreviewWin = nil)
+          errset(hiCloseWindow(w) nil))))
+    foreach(open dbGetOpenCellViews()
+      when(open~>libName == lib
+        errset(if(dbIsCellViewModified(open) then dbPurge(open) else dbClose(open)) nil)))
+    t
+  )
+)
+
+procedure(vhCloseReadOnly(lib cell view)
+  let((cv)
+    when(vhGuiActive()
+      foreach(w vhGraphicWindows()
+        cv = car(errset(geGetEditCellView(w) nil))
+        when(cv && cv~>libName == lib && cv~>cellName == cell && cv~>viewName == view
+            && !dbIsCellViewModified(cv)
+            && (cv~>mode == "r" || vhControlMode != "human")
+          vhSavedBBox = car(errset(hiGetAbsWindowScreenBBox(w) nil))
+          when(w == vhPreviewWin vhPreviewWin = nil)
+          errset(hiCloseWindow(w) nil))))
+    foreach(open dbGetOpenCellViews()
+      when(open~>libName == lib && open~>cellName == cell && open~>viewName == view
+          && !dbIsCellViewModified(open)
+          && (open~>mode == "r" || vhControlMode != "human")
+        errset(dbClose(open) nil)))
+  )
+)
+
+procedure(vhFocusView(lib cell view instName)
+  let((win cv inst existing vt opened)
+    if(!vhGuiActive() then nil
+    else
+      unless(ddGetObj(lib cell view)
+        vhFail("E_SANDBOX" sprintf(nil "Missing view %s/%s/%s" lib cell view)))
+      existing = vhFindWin(lib cell view)
+      vt = vhViewType(lib cell view)
+      cond(
+        (existing win = existing)
+        (vhValidWin(vhPreviewWin)
+          opened = car(errset(
+            geOpen(?window vhPreviewWin ?lib lib ?cell cell ?view view ?viewType vt ?mode "r") nil))
+          win = cond(
+            (vhValidWin(opened) opened)
+            (vhFindWin(lib cell view))
+            (vhValidWin(vhPreviewWin) vhPreviewWin)
+            (t nil)))
+        (t
+          opened = car(errset(
+            geOpen(?lib lib ?cell cell ?view view ?viewType vt ?mode "r") nil))
+          win = cond(
+            (vhValidWin(opened) opened)
+            (vhFindWin(lib cell view))
+            (t nil))))
+      when(vhValidWin(win)
+        vhPreviewWin = win
+        vhFitWindow(win)
+        when(instName && instName != ""
+          cv = car(errset(geGetEditCellView(win) nil))
+          inst = when(cv dbFindAnyInstByName(cv instName))
+          when(inst
+            errset(geDeselectAll(win) nil)
+            errset(geSelectFig(inst) nil)))
+        errset(hiRedraw(win) nil)
+        list(lib cell view instName t)))
+  )
+)
+
+procedure(vhEnterHuman(lib cell view)
+  let((win cv existing vt opened)
+    vhControlMode = "human"
+    when(vhGuiActive() && lib && cell && view && ddGetObj(lib cell view)
+      existing = vhFindWin(lib cell view)
+      vt = vhViewType(lib cell view)
+      cond(
+        (existing
+          win = existing
+          cv = car(errset(geGetEditCellView(win) nil))
+          when(cv && cv~>mode == "r"
+            errset(geChangeEditMode("a" win) nil)))
+        (vhValidWin(vhPreviewWin)
+          opened = car(errset(
+            geOpen(?window vhPreviewWin ?lib lib ?cell cell ?view view ?viewType vt ?mode "a") nil))
+          win = cond(
+            (vhValidWin(opened) opened)
+            (vhFindWin(lib cell view))
+            (vhValidWin(vhPreviewWin) vhPreviewWin)
+            (t nil)))
+        (t
+          opened = car(errset(
+            geOpen(?lib lib ?cell cell ?view view ?viewType vt ?mode "a") nil))
+          win = cond(
+            (vhValidWin(opened) opened)
+            (vhFindWin(lib cell view))
+            (t nil))))
+      when(vhValidWin(win)
+        vhPreviewWin = win
+        vhFitWindow(win)))
+    list("human" if(vhValidWin(vhPreviewWin) then t else nil))
+  )
+)
+
+procedure(vhLeaveHuman(discardUnsaved @optional saveUnsaved)
+  let((form dirty cv)
+    errset(
+      progn(
+        form = hiGetCurrentForm()
+        when(form && hiIsFormDisplayed(form) hiFormCancel(form))
+      ) nil)
+    when(saveUnsaved
+      foreach(open dbGetOpenCellViews()
+        when(dbIsCellViewModified(open)
+          when(open~>cellViewType == "schematic"
+            errset(schCheck(open) nil))
+          errset(dbSave(open) nil))))
+    foreach(open dbGetOpenCellViews()
+      when(dbIsCellViewModified(open)
+        dirty = cons(list(open~>libName open~>cellName open~>viewName) dirty)))
+    if(dirty && !discardUnsaved then
+      list("unsaved" dirty)
+    else
+      when(dirty && discardUnsaved
+        when(vhGuiActive()
+          foreach(w vhGraphicWindows()
+            cv = car(errset(geGetEditCellView(w) nil))
+            when(cv && dbIsCellViewModified(cv)
+              errset(dbPurge(cv) nil))))
+        foreach(open dbGetOpenCellViews()
+          when(dbIsCellViewModified(open) errset(dbPurge(open) nil))))
+      when(vhGuiActive()
+        foreach(w vhGraphicWindows()
+          cv = car(errset(geGetEditCellView(w) nil))
+          when(cv && member(cv~>mode '("a" "w")) && !dbIsCellViewModified(cv)
+            unless(car(errset(geChangeEditMode("r" w) nil))
+              errset(hiCloseWindow(w) nil)))))
+      vhControlMode = "agent"
+      list("ok" nil))
+  )
+)
+
+procedure(vhGuiAction(action)
+  let((win cv saved)
+    if(!vhGuiActive() then
+      list(action nil "GUI inactive")
+    else
+      win = cond(
+        (vhValidWin(vhPreviewWin) vhPreviewWin)
+        (vhValidWin(hiGetCurrentWindow()) hiGetCurrentWindow())
+        (t car(vhGraphicWindows())))
+      cond(
+        (action == "fit"
+          if(vhValidWin(win) then
+            vhFitWindow(win)
+            list("fit" t nil)
+          else
+            list("fit" nil "No open graphic window")))
+        (action == "lib_manager"
+          if(isCallable('ddsOpenLibManager) then
+            errset(ddsOpenLibManager() nil)
+            list("lib_manager" t nil)
+          else
+            list("lib_manager" nil "Library Manager unavailable")))
+        (action == "undo"
+          if(vhControlMode != "human" then
+            vhFail("E_LOCK" "Undo requires human control mode")
+          else
+            when(vhValidWin(win) errset(hiSetCurrentWindow(win) nil))
+            errset(hiUndo() nil)
+            when(vhValidWin(win) errset(hiRedraw(win) nil))
+            list("undo" t nil)))
+        (action == "check_save"
+          if(vhControlMode != "human" then
+            vhFail("E_LOCK" "Check & Save requires human control mode")
+          else
+            saved = 0
+            foreach(open dbGetOpenCellViews()
+              when(member(open~>mode '("a" "w"))
+                when(open~>cellViewType == "schematic"
+                  errset(schCheck(open) nil))
+                when(car(errset(dbSave(open) nil))
+                  saved = saved + 1)))
+            when(vhValidWin(win) errset(hiRedraw(win) nil))
+            list("check_save" t saved)))
+        (t vhFail("E_CONN" sprintf(nil "Unknown GUI action: %s" action))))
+    )
+  )
+)
+
 procedure(vhAssertClosed(lib cell view)
-  when(exists(cv dbGetOpenCellViews()
-      cv~>libName == lib && cv~>cellName == cell && cv~>viewName == view)
-    vhFail("E_LOCK" sprintf(nil "Close %s/%s/%s first" lib cell view)))
+  let((held)
+    vhCloseReadOnly(lib cell view)
+    held = car(setof(cv dbGetOpenCellViews()
+      cv~>libName == lib && cv~>cellName == cell && cv~>viewName == view))
+    when(held
+      vhFail("E_LOCK" sprintf(nil "Close %s/%s/%s first (mode=%L modified=%L)"
+        lib cell view held~>mode dbIsCellViewModified(held))))
+  )
 )
 
 procedure(vhCounter(lib cell view)
-  let((cv)
-    vhAssertClosed(lib cell view)
-    cv = vhOpenRead(lib cell view)
-    unwindProtect(dbGetCellViewCounter(cv) dbClose(cv))
+  let((open cv)
+    open = car(setof(c dbGetOpenCellViews()
+      c~>libName == lib && c~>cellName == cell && c~>viewName == view))
+    if(open && open~>mode == "r" && !dbIsCellViewModified(open) then
+      dbGetCellViewCounter(open)
+    else
+      vhAssertClosed(lib cell view)
+      cv = vhOpenRead(lib cell view)
+      unwindProtect(dbGetCellViewCounter(cv) dbClose(cv)))
   )
 )
 
@@ -393,5 +656,130 @@ procedure(vhBatch(scratch path target groups)
         when(failure vhFail("E_SANDBOX" strcat("Restore failed. Retained Scratch backup " failure)))
       )
     )
+  )
+)
+
+procedure(vhLayoutSummary(lib cell view)
+  let((cv layerCounts viaCounts mosaics prBox layers vias)
+    cv = vhOpenRead(lib cell view)
+    unwindProtect(
+      progn(
+        layerCounts = makeTable("vhLayers" 0)
+        viaCounts = makeTable("vhVias" 0)
+        foreach(sh cv~>shapes
+          let((key)
+            key = list(sh~>layerName sh~>purpose)
+            layerCounts[key] = layerCounts[key] + 1))
+        foreach(v cv~>vias
+          let((vname)
+            vname = or(v~>viaHeader~>viaDefName "via")
+            viaCounts[vname] = viaCounts[vname] + 1))
+        mosaics = foreach(mapcar m cv~>mosaics
+          list(m~>name m~>libName m~>cellName m~>viewName m~>rows m~>columns m~>bBox))
+        prBox = when(cv~>prBoundary cv~>prBoundary~>bBox)
+        foreach(k layerCounts
+          layers = cons(list(car(k) cadr(k) layerCounts[k]) layers))
+        foreach(k viaCounts
+          vias = cons(list(k viaCounts[k]) vias))
+        list(cv~>cellViewType layers vias mosaics prBox cv~>bBox)
+      )
+      dbClose(cv))
+  )
+)
+
+procedure(vhReadParamsExt(lib cell view)
+  let((cv rows)
+    cv = vhOpenRead(lib cell view)
+    unwindProtect(
+      progn(
+        foreach(i cv~>instances
+          let((cdf)
+            cdf = car(errset(cdfGetInstCDF(i) nil))
+            when(cdf
+              foreach(p cdf~>parameters
+                rows = cons(list(i~>name "cdf" p~>name p~>value p~>defValue) rows))))
+          foreach(p i~>prop
+            rows = cons(list(i~>name "prop" p~>name p~>value nil) rows)))
+        rows)
+      dbClose(cv))
+  )
+)
+
+procedure(vhTopology(lib cell view)
+  let((cv insts terms nets layers layerCounts)
+    cv = vhOpenRead(lib cell view)
+    unwindProtect(
+      progn(
+        insts = foreach(mapcar i cv~>instances
+          list(i~>name i~>libName i~>cellName i~>viewName
+            foreach(mapcar it i~>instTerms list(it~>name it~>net~>name))))
+        terms = foreach(mapcar term cv~>terminals
+          list(term~>name term~>direction term~>net~>name length(term~>pins)))
+        nets = foreach(mapcar n cv~>nets
+          list(n~>name n~>sigType))
+        when(cv~>cellViewType == "maskLayout"
+          layerCounts = makeTable("vhDiffLayers" 0)
+          foreach(sh cv~>shapes
+            let((k) k = list(sh~>layerName sh~>purpose)
+              layerCounts[k] = layerCounts[k] + 1))
+          foreach(k layerCounts
+            layers = cons(list(car(k) cadr(k) layerCounts[k]) layers)))
+        list(cv~>cellViewType insts terms nets layers cv~>bBox)
+      )
+      dbClose(cv))
+  )
+)
+
+procedure(vhCreateLib(name dir techLib seedCell)
+  let((lib cv)
+    unless(ddGetObj(name)
+      lib = ddCreateLib(name dir)
+      unless(lib vhFail("E_SANDBOX" sprintf(nil "Cannot create library %s at %s" name dir)))
+      when(techLib && techLib != ""
+        unless(techBindTechFile(lib techLib)
+          vhFail("E_SANDBOX" sprintf(nil "Cannot bind technology %s to %s" techLib name)))))
+    when(seedCell && seedCell != "" && !ddGetObj(name seedCell "schematic")
+      cv = dbOpenCellViewByType(name seedCell "schematic" "schematic" "w")
+      unless(cv vhFail("E_SANDBOX" sprintf(nil "Cannot seed %s/%s/schematic" name seedCell)))
+      unwindProtect(
+        progn(
+          errset(schCheck(cv) nil)
+          unless(dbSave(cv) vhFail("E_SANDBOX" "Cannot save seeded schematic")))
+        dbClose(cv)))
+    list(name ddGetObj(name)~>readPath car(errset(techGetTechLibName(ddGetObj(name)) nil)))
+  )
+)
+
+procedure(vhCreateCell(lib cell view viewType)
+  let((cv vt)
+    vt = cond(
+      (stringp(viewType) && viewType != "" viewType)
+      (view == "layout" "maskLayout")
+      (view == "symbol" "schematicSymbol")
+      (t "schematic"))
+    cv = dbOpenCellViewByType(lib cell view vt "w")
+    unless(cv vhFail("E_SANDBOX" sprintf(nil "Cannot create %s/%s/%s (%s)" lib cell view vt)))
+    unwindProtect(
+      progn(
+        when(vt == "schematic" errset(schCheck(cv) nil))
+        unless(dbSave(cv) vhFail("E_SANDBOX" sprintf(nil "Cannot save %s/%s/%s" lib cell view)))
+        list(cell view cv~>fileName dbGetCellViewCounter(cv)))
+      dbClose(cv))
+  )
+)
+
+procedure(vhApplyOps(lib cell view script)
+  let((cv res)
+    vhAssertClosed(lib cell view)
+    cv = vhWritable(lib cell view)
+    unwindProtect(
+      progn(
+        res = errsetstring(script t)
+        unless(res vhFail("E_SKILL" sprintf(nil "Patch ops failed: %L" errset.errset)))
+        vhCheck(cv)
+        unless(dbSave(cv) vhFail("E_CDF_VERIFY" "dbSave failed after patch ops"))
+        list(lib cell view dbGetCellViewCounter(cv) car(res))
+      )
+      vhRelease(cv))
   )
 )

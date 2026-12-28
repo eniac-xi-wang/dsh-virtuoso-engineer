@@ -223,6 +223,25 @@ def _measure(metric, values, axis, x):
     return stats[metric] if metric else stats
 
 
+def _resample_onto(src_x, src_y, dst_x):
+    from bisect import bisect_left
+
+    out = []
+    n = len(src_x)
+    for xv in dst_x:
+        i = bisect_left(src_x, xv)
+        if i <= 0:
+            out.append(src_y[0])
+        elif i >= n:
+            out.append(src_y[-1])
+        elif src_x[i] == xv:
+            out.append(src_y[i])
+        else:
+            f = (xv - src_x[i - 1]) / (src_x[i] - src_x[i - 1])
+            out.append(src_y[i - 1] + f * (src_y[i] - src_y[i - 1]))
+    return out
+
+
 def _finite(values):
     if any(isinstance(v, float) and not math.isfinite(v) for v in values):
         raise ValueError("Non-finite PSF result")
@@ -252,14 +271,64 @@ def request(directory, method, params):
             _finite(row.values())
         return result
     if method == "snap.wave":
-        from .wave_snap import render
+        from .wave_snap import export_data, render
 
         names = _names(params["signals"])
         file, axis, x, data = _read(directory, analysis, names, True, run_id)
         if axis not in ("time", "freq", "frequency"):
             raise HarnessError("E_RENDER", "Select a transient or AC sweep")
-        waves = {name: _magnitudes(values) for name, values in data.items()}
-        return render(run_id, file, axis, x, waves, params.get("window"))
+
+        compare_pairs = []
+        overlay = bool(params.get("overlay", False))
+        if params.get("_compare_dir") is not None:
+            cmp_dir = params["_compare_dir"]
+            cmp_run = params["_compare_run_id"]
+            cmp_an = params.get("_compare_analysis") or analysis
+            _, cmp_axis, cmp_x, cmp_data = _read(cmp_dir, cmp_an, names, True, cmp_run)
+            if cmp_axis != axis:
+                raise HarnessError("E_RENDER", f"Compare run axis {cmp_axis} differs from {axis}")
+            merged = {}
+            for name in names:
+                base_lbl = f"{name} ({run_id[:6]})"
+                cmp_lbl = f"{name} ({cmp_run[:6]})"
+                merged[base_lbl] = data[name]
+                # Resample compare signal onto primary sweep x if grids differ
+                if cmp_x == x:
+                    merged[cmp_lbl] = cmp_data[name]
+                else:
+                    merged[cmp_lbl] = _resample_onto(cmp_x, cmp_data[name], x)
+                compare_pairs.append((base_lbl, cmp_lbl))
+            data = merged
+            overlay = True
+
+        fmt = params.get("format", "png")
+        if fmt == "json":
+            return export_data(
+                run_id,
+                file,
+                axis,
+                x,
+                data,
+                params.get("window"),
+                mode=params.get("mode", "auto"),
+                x_scale=params.get("x_scale", "auto"),
+                overlay=overlay,
+                compare_pairs=compare_pairs,
+            )
+        return render(
+            run_id,
+            file,
+            axis,
+            x,
+            data,
+            params.get("window"),
+            mode=params.get("mode", "auto"),
+            x_scale=params.get("x_scale", "auto"),
+            overlay=overlay,
+            markers=bool(params.get("markers", True)),
+            compare_pairs=compare_pairs,
+            theme=params.get("theme", "light"),
+        )
     terms = {expr: _metric(expr) for expr in _names(params["expr"])}
     names = [name for metric, name in terms.values()]
     file, axis, x, data = _read(directory, analysis, names, False, run_id)

@@ -18,8 +18,9 @@ Use the quick reference below for routine commands. Open only the task-specific 
 | Run a netlist or iterate a design from scratch | [Simulation loop and Python batch example](references/simulation.md). Standalone Spectre needs no OA library, Scratch workspace or Virtuoso session. |
 | Analyze a completed run | [PSF measurements](references/psf.md). Use quick queries or write Python for complex AC, crossings and device checks. |
 | Understand a cell or change instance parameters | [Inspect OA and CDF](references/oa.md), then [edit in Scratch](references/oa.md#edit-in-scratch) if needed. |
+| Build/edit layout, run DRC/LVS/PEX, or compare pre/post-layout | [Analog back-end: layout & verification](references/layout-and-verify.md). |
 | Examine a waveform, layout or known DRC location | [Snapshots](references/snapshots.md). Open the returned PNG. |
-| Set up a target or troubleshoot a connection | [Connections and lifecycle](references/connection.md). |
+| Set up a target or troubleshoot a connection | [Connections and lifecycle](references/connection.md). Run `vh daemon doctor` for read-only preflight checks. |
 | Use functionality outside the dedicated commands | [Cadence SKILL](references/eval.md). Direct evaluation can modify the source library. |
 
 **Response contract.** Commands emit one JSON object on stdout by default. Check `ok` before reading `data`. On failure read `error.code` and `error.message` even when the process exits nonzero. `meta` contains `cmd`, `elapsed_ms`, `workspace` and `recorded`. Use `--human` for interactive inspection only. Argument errors can print usage on stderr.

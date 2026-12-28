@@ -3,23 +3,33 @@
 import json
 import os
 import re
+import select
 import subprocess
 import sys
+import threading
+from contextlib import nullcontext
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from time import monotonic, sleep
 
+from .. import __version__
 from ..core.protocol import HarnessError, default_socket, response
 from ..output import json_line
 from .socket_client import SocketClient
-from .ssh_tunnel import remote_dirs
+from .ssh_tunnel import remote_dirs, ssh_tunnel
+
+
+def _state_root() -> Path:
+    explicit = os.getenv("VH_STATE_DIR")
+    if explicit:
+        return Path(explicit).expanduser()
+    return Path(os.getenv("XDG_STATE_HOME") or Path.home() / ".local/state") / "vh"
 
 
 def session_path(profile: str) -> Path:
     if not re.fullmatch(r"[\w.-]+", profile):
         raise HarnessError("E_CONN", "Invalid profile name")
-    root = Path(os.getenv("XDG_STATE_HOME") or Path.home() / ".local/state")
-    return root / "vh" / f"{profile}.json"
+    return _state_root() / f"{profile}.json"
 
 
 def _load_session(profile: str) -> dict:
@@ -56,14 +66,22 @@ def connect(host: str, work_dir: str | None = None, profile: str = "default") ->
         if not isinstance(data, dict) or data.get("work_dir") != str(directory):
             raise HarnessError("E_CONN", "Server returned a different project directory")
         session = {"host": host, "work_dir": str(directory), "socket": str(path)}
-        destination.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        temp = NamedTemporaryFile(dir=destination.parent, mode="w", encoding="utf-8", delete=False)
         try:
-            with temp:
-                temp.write(json_line(session) + "\n")
-            os.replace(temp.name, destination)
-        finally:
-            Path(temp.name).unlink(missing_ok=True)
+            destination.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            temp = NamedTemporaryFile(dir=destination.parent, mode="w", encoding="utf-8", delete=False)
+            try:
+                with temp:
+                    temp.write(json_line(session) + "\n")
+                os.replace(temp.name, destination)
+            finally:
+                Path(temp.name).unlink(missing_ok=True)
+        except PermissionError as exc:
+            raise HarnessError(
+                "E_CONN",
+                f"Cannot write vh profile {destination} ({exc}). "
+                "If running inside a sandboxed shell, call virtuoso_bind_session(host=..., work_dir=...) "
+                "or set VH_STATE_DIR to a writable directory.",
+            ) from exc
         return response("connect", start, {**data, "host": host, "profile": profile})
     except HarnessError as exc:
         return response("connect", start, error=exc)
@@ -97,10 +115,84 @@ def _start_local(directory: Path, profile: str) -> dict:
     raise HarnessError("E_CONN", f"Could not start server in {directory}")
 
 
+def list_profiles() -> dict:
+    start = monotonic()
+    root = _state_root()
+    profiles = []
+    if root.is_dir():
+        for entry in sorted(root.glob("*.json")):
+            try:
+                data = json.loads(entry.read_text(encoding="utf-8"))
+                profiles.append(
+                    {
+                        "profile": entry.stem,
+                        "host": data.get("host"),
+                        "work_dir": data.get("work_dir"),
+                    }
+                )
+            except (OSError, ValueError):
+                continue
+    return response("daemon.profiles", start, {"version": __version__, "profiles": profiles})
+
+
+def _display_tunnel(profile: str, client: SocketClient, ensure: bool) -> dict:
+    start = monotonic()
+    client.timeout = 120
+    reply = client.call("daemon.display", {"action": "status", "ensure": ensure})
+    if not reply["ok"]:
+        return reply
+    data = reply["data"]
+    remote_sock = data.get("vnc_socket")
+    if not remote_sock:
+        raise HarnessError(
+            "E_CONN",
+            "No active VNC display socket on daemon (start daemon with --display gui)",
+        )
+    stop_ping = threading.Event()
+
+    def keepalive():
+        while not stop_ping.wait(30):
+            try:
+                SocketClient(client.path, client.host, timeout=10).call(
+                    "daemon.display", {"action": "ping", "ttl": 90}
+                )
+            except Exception:
+                pass
+
+    endpoint = (
+        nullcontext(Path(remote_sock))
+        if client.host == "local"
+        else ssh_tunnel(client.host, Path(remote_sock), timeout=15)
+    )
+    with endpoint as local_sock:
+        # Initial viewer lease before announcing readiness.
+        client.call("daemon.display", {"action": "ping", "ttl": 90})
+        pinger = threading.Thread(target=keepalive, daemon=True)
+        pinger.start()
+        try:
+            ready = response(
+                "daemon.display",
+                start,
+                {**data, "local_socket": str(local_sock), "profile": profile},
+            )
+            sys.stdout.write(json_line(ready) + "\n")
+            sys.stdout.flush()
+            while True:
+                readable, _, _ = select.select([sys.stdin], [], [], 1.0)
+                if readable:
+                    if not sys.stdin.read(1):
+                        break
+        finally:
+            stop_ping.set()
+    return response("daemon.display", start, {"closed": True})
+
+
 def invoke(profile: str, method: str, params: dict, work_dir: str | None = None) -> dict:
     """Bootstrap a local service on explicit start. Other calls use the selected socket."""
     start = monotonic()
     try:
+        if method == "daemon.profiles":
+            return list_profiles()
         saved = session_path(profile).exists() and work_dir is None
         if saved:
             session = _load_session(profile)
@@ -110,13 +202,17 @@ def invoke(profile: str, method: str, params: dict, work_dir: str | None = None)
             directory = Path(work_dir or ".").expanduser().resolve()
             client = SocketClient(default_socket(directory))
 
+        if method == "daemon.display" and params.get("action") == "tunnel":
+            if not saved:
+                raise HarnessError("E_CONN", "Run vh daemon start or vh connect first")
+            return _display_tunnel(profile, client, bool(params.get("ensure", True)))
         if method == "daemon.start" and client.host == "local":
             if params.get("idle_timeout", 1800) <= 0:
                 raise HarnessError("E_CONN", "Expected a positive idle timeout")
             _start_local(directory, profile)
             client = load_client(profile)
         elif method == "daemon.status" and client.host == "local" and not client.path.exists():
-            return response(method, start, {"running": False, "virtuoso_pid": None})
+            return response(method, start, {"running": False, "virtuoso_pid": None, "version": __version__})
         elif not saved:
             raise HarnessError("E_CONN", "Run vh daemon start or vh connect first")
         # Allow the first OA request to bootstrap Virtuoso before its execution timeout.

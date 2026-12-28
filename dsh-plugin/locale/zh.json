@@ -1,6 +1,6 @@
 {
   "meta": {
-    "title": "Virtuoso Harness",
-    "description": "添加 Virtuoso Harness 技能套件和 Virtuoso Engineer 预设，通过 vh CLI 进行 Cadence Virtuoso、Spectre 和 OCEAN 的无头工作。在新会话中选择 Virtuoso Engineer，或使用 /virtuoso-harness；连接和验证项目环境请使用 virtuoso-setup 技能。当前版本不提供编辑器控件或实时 GUI 画面。"
+    "title": "Cadence Virtuoso 助手",
+    "description": "面向模拟与混合信号芯片设计师的 Cadence Virtuoso / Spectre 协作插件：提供 Virtuoso Engineer 专家模式、实时同步画布（支持人工一键接管与保存交还）、库浏览与草稿保护、以及出版级交互式波特图/示波器波形查看。"
   }
 }
