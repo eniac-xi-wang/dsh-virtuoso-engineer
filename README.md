@@ -13,7 +13,7 @@
 [![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776AB?style=flat-square&logo=python&logoColor=white)](pyproject.toml)
 [![DeepSeek Harness](https://img.shields.io/badge/DeepSeek%20Harness-0.4.0--rc.1-2563EB?style=flat-square)](dsh-plugin/)
 [![Cadence Virtuoso](https://img.shields.io/badge/Cadence-Virtuoso%20%2F%20Spectre%20%2F%20OA-10B981?style=flat-square)](#architecture)
-[![Scratch Safe](https://img.shields.io/badge/OA%20Safety-Scratch%20Isolated-D97706?style=flat-square)](#key-capabilities)
+[![License: MIT](https://img.shields.io/badge/License-MIT-D97706?style=flat-square)](LICENSE)
 
 <p>
   <a href="#quick-start"><b>Quick Start</b></a> &nbsp;&middot;&nbsp;
@@ -48,14 +48,14 @@ Choose the workflow that fits you best:
 
 #### 1. Install the Plugin into DeepSeek Harness (`0.4.0-rc.1+`)
 
-1. Download or clone this repository to your computer (e.g., `/path/to/virtuoso-harness`).
-2. Open **DeepSeek Harness Desktop**, start any chat, and paste this one sentence to its built-in assistant:
+1. Download or clone this repository to your computer (e.g., `/path/to/dsh-virtuoso-engineer` or `C:\dsh-virtuoso-engineer`).
+2. Open **DeepSeek Harness Desktop** (macOS, Linux, or Windows), start any chat, and paste this one sentence to its built-in assistant:
 
    ```text
-   Install the local plugin bundle at /path/to/virtuoso-harness/dsh-plugin into my desktop profile.
+   Install the local plugin bundle at /path/to/dsh-virtuoso-engineer/dsh-plugin into my desktop profile.
    ```
 
-   *(Replace `/path/to/virtuoso-harness` with the actual folder path. DeepSeek Harness's built-in Plugin Manager installs and enables `@local/virtuoso-harness` in place — no terminal or app restart needed.)*
+   *(Replace `/path/to/dsh-virtuoso-engineer` with the actual folder path. DeepSeek Harness's built-in Plugin Manager installs and enables `@local/virtuoso-harness` in place — no terminal or app restart needed.)*
 
 3. Start a new conversation and switch the top-left preset selector to **Virtuoso Engineer**.
 
@@ -112,8 +112,8 @@ Use the **top-left Environment Switcher** (`● default ▾`) in Live Stage at a
 Use [`uv`](https://docs.astral.sh/uv/) on the target EDA machine (and on the client machine if connecting over SSH; keep the same version on both sides):
 
 ```bash
-git clone <repo-url> virtuoso-harness
-cd virtuoso-harness
+git clone https://github.com/eniac-xi-wang/dsh-virtuoso-engineer.git
+cd dsh-virtuoso-engineer
 
 uv venv .venv
 source .venv/bin/activate
@@ -296,5 +296,6 @@ VH_BUILD_TOOLS=/path/to/build-tools node scripts/build_dsh_client.mjs
 
 ## 🙏 Credits & License
 
+- Licensed under the [MIT License](LICENSE).
 - Bundles [`virtuoso-bridge-lite 1.1.3`](https://github.com/Arcadia-1/virtuoso-bridge-lite) under [`site-packages/`](site-packages/) ([MIT License](site-packages/LICENSE)).
 - Interactive live display powered by [`@novnc/novnc`](https://github.com/novnc/noVNC) bundled inside `dsh-plugin/client.js`.
