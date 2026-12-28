@@ -2,13 +2,13 @@
 
 import json
 import os
+import posixpath
 import re
-import select
 import subprocess
 import sys
 import threading
 from contextlib import nullcontext
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from tempfile import NamedTemporaryFile
 from time import monotonic, sleep
 
@@ -39,9 +39,14 @@ def _load_session(profile: str) -> dict:
         raise HarnessError("E_CONN", f"Run vh connect for profile {profile}") from exc
 
 
+def _client_from_session(session: dict) -> SocketClient:
+    host = session["host"]
+    sock_path = Path(session["socket"]) if host == "local" else PurePosixPath(session["socket"])
+    return SocketClient(sock_path, host)
+
+
 def load_client(profile: str = "default") -> SocketClient:
-    session = _load_session(profile)
-    return SocketClient(Path(session["socket"]), session["host"])
+    return _client_from_session(_load_session(profile))
 
 
 def connect(host: str, work_dir: str | None = None, profile: str = "default") -> dict:
@@ -49,14 +54,22 @@ def connect(host: str, work_dir: str | None = None, profile: str = "default") ->
     try:
         destination = session_path(profile)
         if host == "local":
-            directory = Path(work_dir or ".").expanduser().resolve()
+            if os.name == "nt":
+                raise HarnessError(
+                    "E_CONN",
+                    "Local Cadence daemon requires Linux; connect to your Linux VM or SSH server instead.",
+                )
+            directory: Path | PurePosixPath = Path(work_dir or ".").expanduser().resolve()
             path = default_socket(directory)
         else:
             home, runtime = remote_dirs(host, timeout=15)
-            target = work_dir or "."
-            if target == "~" or target.startswith("~/"):
+            target = (work_dir or ".").replace("\\", "/")
+            if target == "~":
+                target = "."
+            elif target.startswith("~/"):
                 target = target[2:]
-            directory = Path(os.path.normpath(home / target))
+            joined = target if target.startswith("/") else f"{home}/{target}"
+            directory = PurePosixPath(posixpath.normpath(joined))
             path = default_socket(directory, runtime)
 
         reply = SocketClient(path, host).call("connect")
@@ -90,6 +103,11 @@ def connect(host: str, work_dir: str | None = None, profile: str = "default") ->
 
 
 def _start_local(directory: Path, profile: str) -> dict:
+    if os.name == "nt":
+        raise HarnessError(
+            "E_CONN",
+            "Local Cadence daemon requires Linux; connect to your Linux VM or SSH server instead.",
+        )
     path = default_socket(directory)
     if path.is_socket():
         reply = connect("local", str(directory), profile)
@@ -162,7 +180,7 @@ def _display_tunnel(profile: str, client: SocketClient, ensure: bool) -> dict:
     endpoint = (
         nullcontext(Path(remote_sock))
         if client.host == "local"
-        else ssh_tunnel(client.host, Path(remote_sock), timeout=15)
+        else ssh_tunnel(client.host, PurePosixPath(remote_sock), timeout=15)
     )
     with endpoint as local_sock:
         # Initial viewer lease before announcing readiness.
@@ -178,10 +196,8 @@ def _display_tunnel(profile: str, client: SocketClient, ensure: bool) -> dict:
             sys.stdout.write(json_line(ready) + "\n")
             sys.stdout.flush()
             while True:
-                readable, _, _ = select.select([sys.stdin], [], [], 1.0)
-                if readable:
-                    if not sys.stdin.read(1):
-                        break
+                if not sys.stdin.buffer.read(1):
+                    break
         finally:
             stop_ping.set()
     return response("daemon.display", start, {"closed": True})
@@ -196,8 +212,12 @@ def invoke(profile: str, method: str, params: dict, work_dir: str | None = None)
         saved = session_path(profile).exists() and work_dir is None
         if saved:
             session = _load_session(profile)
-            client = SocketClient(Path(session["socket"]), session["host"])
-            directory = Path(session["work_dir"])
+            client = _client_from_session(session)
+            directory = (
+                Path(session["work_dir"])
+                if session["host"] == "local"
+                else PurePosixPath(session["work_dir"])
+            )
         else:
             directory = Path(work_dir or ".").expanduser().resolve()
             client = SocketClient(default_socket(directory))
@@ -209,9 +229,11 @@ def invoke(profile: str, method: str, params: dict, work_dir: str | None = None)
         if method == "daemon.start" and client.host == "local":
             if params.get("idle_timeout", 1800) <= 0:
                 raise HarnessError("E_CONN", "Expected a positive idle timeout")
-            _start_local(directory, profile)
+            _start_local(Path(directory), profile)
             client = load_client(profile)
-        elif method == "daemon.status" and client.host == "local" and not client.path.exists():
+        elif method == "daemon.status" and client.host == "local" and (
+            os.name == "nt" or not Path(client.path).exists()
+        ):
             return response(method, start, {"running": False, "virtuoso_pid": None, "version": __version__})
         elif not saved:
             raise HarnessError("E_CONN", "Run vh daemon start or vh connect first")

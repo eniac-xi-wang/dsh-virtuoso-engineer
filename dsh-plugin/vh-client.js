@@ -10,7 +10,7 @@ import { execFile, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, statSync, unlinkSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, dirname, extname, join, resolve } from 'node:path';
+import { basename, delimiter, dirname, extname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 
@@ -28,6 +28,7 @@ const MAX_PNG_BYTES = 16 * 1024 * 1024;
 const POLL_INTERVAL_MS = 2500;
 const PLUGIN_DIR = dirname(fileURLToPath(import.meta.url));
 export const BUNDLED_BIN_DIR = join(PLUGIN_DIR, 'bin');
+export const BUNDLED_RUNTIME_DIR = join(PLUGIN_DIR, 'runtime');
 export const BUNDLED_VH_BIN = join(
   BUNDLED_BIN_DIR,
   process.platform === 'win32' ? 'vh.cmd' : 'vh',
@@ -97,16 +98,43 @@ export function detectRuntimePython() {
   if (process.env.VH_PYTHON && existsSync(process.env.VH_PYTHON)) {
     return process.env.VH_PYTHON;
   }
+  const roots = new Set();
   for (const arg of process.argv || []) {
-    if (typeof arg !== 'string' || !arg.includes('runtime')) continue;
-    for (const rel of [
-      ['dependencies', 'python', 'bin', 'python3'],
-      ['dependencies', 'python', 'python.exe'],
-    ]) {
-      const cand = join(arg, ...rel);
+    if (typeof arg === 'string' && arg.includes('runtime')) roots.add(arg);
+  }
+  if (typeof process.execPath === 'string') {
+    let cur = dirname(process.execPath);
+    for (let i = 0; i < 5; i += 1) {
+      roots.add(cur);
+      const next = dirname(cur);
+      if (next === cur) break;
+      cur = next;
+    }
+  }
+  const rels =
+    process.platform === 'win32'
+      ? [
+          ['dependencies', 'python', 'python.exe'],
+          ['dependencies', 'python', 'Scripts', 'python.exe'],
+          ['primary-runtime', 'dependencies', 'python', 'python.exe'],
+          ['python', 'python.exe'],
+        ]
+      : [
+          ['dependencies', 'python', 'bin', 'python3'],
+          ['primary-runtime', 'dependencies', 'python', 'bin', 'python3'],
+          ['python', 'bin', 'python3'],
+        ];
+  for (const base of roots) {
+    for (const rel of rels) {
+      const cand = join(base, ...rel);
       if (existsSync(cand)) return cand;
     }
   }
+  const repoVenvPy =
+    process.platform === 'win32'
+      ? join(PLUGIN_DIR, '..', '.venv', 'Scripts', 'python.exe')
+      : join(PLUGIN_DIR, '..', '.venv', 'bin', 'python');
+  if (existsSync(repoVenvPy)) return repoVenvPy;
   return '';
 }
 
@@ -208,14 +236,44 @@ export class VirtuosoHostService {
     return env;
   }
 
-  async _runVh(args, { timeoutMs = 15000, cwd } = {}) {
+  _spawnPlan(args) {
+    const env = this._childEnv();
     const cmd = this.configuredCommand;
+    const usingBundled =
+      resolve(cmd) === resolve(BUNDLED_VH_BIN) &&
+      existsSync(join(BUNDLED_RUNTIME_DIR, 'virtuoso_harness'));
+    const pyBin = env.VH_PYTHON || this.runtimePython;
+    if (usingBundled && pyBin && existsSync(pyBin)) {
+      env.PYTHONPATH = env.PYTHONPATH
+        ? `${BUNDLED_RUNTIME_DIR}${delimiter}${env.PYTHONPATH}`
+        : BUNDLED_RUNTIME_DIR;
+      return {
+        command: pyBin,
+        argv: ['-m', 'virtuoso_harness', ...args],
+        env,
+        shell: false,
+      };
+    }
+    const isWinBatch = process.platform === 'win32' && /\.(cmd|bat)$/i.test(cmd);
+    return {
+      command: cmd,
+      argv: args,
+      env,
+      shell: isWinBatch,
+    };
+  }
+
+  async _runVh(args, { timeoutMs = 15000, cwd } = {}) {
+    const plan = this._spawnPlan(args);
+    const cmd = plan.command;
     try {
-      const { stdout, stderr } = await execFileAsync(cmd, args, {
+      const { stdout, stderr } = await execFileAsync(plan.command, plan.argv, {
         timeout: timeoutMs,
         maxBuffer: 4 * 1024 * 1024,
         cwd: cwd || process.cwd(),
-        env: this._childEnv(),
+        env: plan.env,
+        shell: plan.shell,
+        windowsHide: true,
       });
       const parsed = parseLastJson(stdout);
       if (parsed && typeof parsed === 'object') {
@@ -920,11 +978,13 @@ export class VirtuosoHostService {
     let entry = this.tunnels.get(profile);
 
     if (!entry) {
-      const child = spawn(
-        this.configuredCommand,
-        ['--profile', profile, 'daemon', 'display', 'tunnel', '--ensure'],
-        { stdio: ['pipe', 'pipe', 'pipe'], env: this._childEnv() },
-      );
+      const plan = this._spawnPlan(['--profile', profile, 'daemon', 'display', 'tunnel', '--ensure']);
+      const child = spawn(plan.command, plan.argv, {
+        stdio: ['pipe', 'pipe', 'pipe'],
+        env: plan.env,
+        shell: plan.shell,
+        windowsHide: true,
+      });
       child.stdin?.on('error', () => {});
       child.stdout?.on('error', () => {});
       child.stderr?.on('error', () => {});

@@ -1,11 +1,13 @@
 """A JSON exchange, optionally followed by exactly byte_count artifact bytes."""
 
+import getpass
 import json
 import math
 import os
+import tempfile
 from dataclasses import dataclass, field
 from hashlib import blake2s
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from time import monotonic
 from typing import Any, BinaryIO
 
@@ -34,12 +36,23 @@ class Artifact:
     body: bytes | Path
 
 
-def default_socket(work_dir: Path, runtime_dir: Path | None = None) -> Path:
+def default_socket(
+    work_dir: Path | PurePosixPath | str,
+    runtime_dir: Path | PurePosixPath | str | None = None,
+) -> Path | PurePosixPath:
     """Use a short, deterministic project name to stay within AF_UNIX path limits."""
-    if runtime_dir is None:
-        runtime_dir = Path(os.getenv("XDG_RUNTIME_DIR") or f"/tmp/vh-{os.getuid()}")
+    if runtime_dir is not None:
+        posix_work = PurePosixPath(work_dir)
+        project = blake2s(str(posix_work).encode("utf-8"), digest_size=8).hexdigest()
+        return PurePosixPath(runtime_dir) / f"vh-{project}.sock"
+    if hasattr(os, "getuid"):
+        base = Path(os.getenv("XDG_RUNTIME_DIR") or f"/tmp/vh-{os.getuid()}")
+    else:
+        base = Path(
+            os.getenv("XDG_RUNTIME_DIR") or (Path(tempfile.gettempdir()) / f"vh-{getpass.getuser()}")
+        )
     project = blake2s(os.fsencode(work_dir), digest_size=8).hexdigest()
-    return runtime_dir / f"vh-{project}.sock"
+    return base / f"vh-{project}.sock"
 
 
 def _finite(text: str) -> float:

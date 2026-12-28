@@ -60,8 +60,14 @@ If it **succeeds**: move directly to Phase 3!
 If it **fails with authentication / publickey / host-key verification**:
 1. Check locally whether `~/.ssh/id_ed25519.pub` or `~/.ssh/id_rsa.pub` exists.
    - If no SSH key exists yet, explain in 1 plain sentence why a one-time key avoids typing passwords, ask approval, and create `~/.ssh/id_ed25519` (`ssh-keygen -t ed25519 -N "" -f ~/.ssh/id_ed25519`) after confirmation.
-2. **Never ask for their password in chat.** Instead, give them **one ready-to-copy command** tailored to their exact `user@host` (and `-p PORT` if needed) to run ONCE in their local terminal (e.g. `ssh-copy-id -i ~/.ssh/id_ed25519.pub user@host` on macOS/Linux, or the PowerShell equivalent on Windows) so they can type their own password directly in their terminal safely.
-3. Ask approval to save a clean alias (with `ControlMaster auto`, `ControlPersist 10m`) into `~/.ssh/config` so future sessions connect instantly in 1 click.
+2. **Never ask for their password in chat.** Instead, give them **one ready-to-copy command** tailored to their exact `user@host` (and `-p PORT` if needed) to run ONCE in their local terminal so they can type their own password directly in their terminal safely:
+   - **macOS / Linux**: `ssh-copy-id -i ~/.ssh/id_ed25519.pub user@host`
+   - **Windows PowerShell** (built-in OpenSSH has no `ssh-copy-id`):
+     `type $env:USERPROFILE\.ssh\id_ed25519.pub | ssh user@host "mkdir -p ~/.ssh && chmod 700 ~/.ssh && cat >> ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys"`
+3. Ask approval to save a clean alias into `~/.ssh/config` (`%USERPROFILE%\.ssh\config` on Windows) so future sessions connect in 1 click:
+   - On **macOS / Linux**: include `ControlMaster auto` and `ControlPersist 10m` for fast connection reuse.
+   - On **Windows**: **do NOT add `ControlMaster` / `ControlPersist`** (unsupported by Windows OpenSSH); use `Host`, `HostName`, `User`, `IdentityFile`, and `ServerAliveInterval 60`.
+   - For **VMware / VirtualBox VMs**: recommend **NAT** networking (keeps a stable VM IP even when switching Wi-Fi) and ensure `sshd` is running inside the Linux VM (`sudo systemctl enable --now sshd`).
 4. Wait for the user to confirm ("好了 / done"), then re-verify `ssh -o BatchMode=yes <alias> 'printf ok'`.
 
 If it **fails with unreachable / timeout / DNS**:

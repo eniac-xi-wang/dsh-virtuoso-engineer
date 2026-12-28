@@ -88,6 +88,15 @@ function sessionIdFromRequest(req) {
   }
 }
 
+function connectTunnelEndpoint(endpoint) {
+  const text = String(endpoint || '').trim();
+  const tcp = /^tcp:\/\/(127\.0\.0\.1|localhost):(\d+)$/.exec(text);
+  if (tcp) {
+    return createConnection({ host: tcp[1], port: Number(tcp[2]) });
+  }
+  return createConnection(text);
+}
+
 export const name = 'virtuoso-harness';
 export const inject = ['skills'];
 
@@ -448,7 +457,7 @@ export function apply(ctx, config = {}) {
           tunnel = await service.openDisplayTunnel(sessionId);
           if (ws.closed) return cleanup();
 
-          unixSock = createConnection(tunnel.localSocket);
+          unixSock = connectTunnelEndpoint(tunnel.localSocket);
           const gate = new RfbInputGate({
             allowInput: () => service.isHumanControlFor(sessionId),
             onForward: (buf) => {
