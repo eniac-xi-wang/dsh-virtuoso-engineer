@@ -889,6 +889,44 @@ export class VirtuosoHostService {
     return res.reply.data;
   }
 
+  async wsSnapshots(sessionId) {
+    const state = this._session(sessionId);
+    const res = await this._runVh(['--profile', state.profile, 'ws', 'snapshots'], { timeoutMs: 20000 });
+    if (!res.reply.ok) {
+      throw new Error(res.reply.error?.message || 'Failed to list Scratch checkpoints');
+    }
+    return res.reply.data;
+  }
+
+  async wsSnapshot(sessionId, { label = '', note = '' } = {}) {
+    const state = this._session(sessionId);
+    const args = ['--profile', state.profile, 'ws', 'snapshot'];
+    if (String(label || '').trim()) args.push(String(label).trim());
+    if (String(note || '').trim()) args.push('--note', String(note).trim());
+    const res = await this._runVh(args, { timeoutMs: 45000 });
+    if (!res.reply.ok) {
+      throw new Error(res.reply.error?.message || 'Failed to save Scratch checkpoint');
+    }
+    const snap = await this.refreshSession(sessionId);
+    this._notify(state.sessionId);
+    return { snapshot: res.reply.data, state: snap };
+  }
+
+  async wsRestore(sessionId, target) {
+    const state = this._session(sessionId);
+    const clean = String(target || '').trim();
+    if (!clean) throw new Error('Checkpoint id or label is required');
+    const res = await this._runVh(['--profile', state.profile, 'ws', 'restore', clean], {
+      timeoutMs: 45000,
+    });
+    if (!res.reply.ok) {
+      throw new Error(res.reply.error?.message || `Failed to restore checkpoint ${clean}`);
+    }
+    const snap = await this.refreshSession(sessionId);
+    this._notify(state.sessionId);
+    return { restored: res.reply.data, state: snap };
+  }
+
   async wsCommit(sessionId, { force = false } = {}) {
     const state = this._session(sessionId);
     const args = ['--profile', state.profile, 'ws', 'commit'];

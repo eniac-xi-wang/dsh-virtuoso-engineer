@@ -231,28 +231,84 @@ export function LibraryBrowserOverlay({ sessionId, store, onClose, onFocused }) 
 export function DraftManagerOverlay({ sessionId, store, onClose }) {
   const { lang, t } = useMemo(() => getTranslator(), []);
   const [diff, setDiff] = useState(null);
+  const [snapshots, setSnapshots] = useState([]);
+  const [snapUnsupported, setSnapUnsupported] = useState(false);
+  const [snapLabel, setSnapLabel] = useState('');
+  const [snapNote, setSnapNote] = useState('');
+  const [confirmRestore, setConfirmRestore] = useState(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [confirmAction, setConfirmAction] = useState(null); // 'commit' | 'discard' | null
   const [err, setErr] = useState(null);
   const [notice, setNotice] = useState(null);
 
-  const loadDiff = useCallback(async () => {
+  const loadAll = useCallback(async () => {
     setLoading(true);
     setErr(null);
     try {
-      const res = await store.wsDiff(sessionId);
-      setDiff(res);
-    } catch (e) {
-      setErr(translateError(e?.message || String(e), lang));
+      const [diffRes, snapRes] = await Promise.allSettled([
+        store.wsDiff(sessionId),
+        store.wsSnapshots ? store.wsSnapshots(sessionId) : Promise.reject(new Error('unsupported')),
+      ]);
+      if (diffRes.status === 'fulfilled') {
+        setDiff(diffRes.value);
+      } else {
+        setErr(translateError(diffRes.reason?.message || String(diffRes.reason), lang));
+      }
+      if (snapRes.status === 'fulfilled') {
+        setSnapshots(snapRes.value?.snapshots || []);
+        setSnapUnsupported(false);
+      } else {
+        const msg = String(snapRes.reason?.message || '');
+        if (msg.includes('Unknown method') || msg.includes('unsupported')) {
+          setSnapUnsupported(true);
+        }
+      }
     } finally {
       setLoading(false);
     }
   }, [sessionId, store, lang]);
 
   useEffect(() => {
-    void loadDiff();
-  }, [loadDiff]);
+    void loadAll();
+  }, [loadAll]);
+
+  const handleSaveSnapshot = async () => {
+    setBusy(true);
+    setErr(null);
+    setNotice(null);
+    try {
+      const res = await store.wsSnapshot(sessionId, {
+        label: snapLabel.trim(),
+        note: snapNote.trim(),
+      });
+      const created = res?.snapshot;
+      setSnapLabel('');
+      setSnapNote('');
+      setNotice(t.snapSavedOk(created?.label || created?.id || ''));
+      await loadAll();
+    } catch (e) {
+      setErr(translateError(e?.message || String(e), lang));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRestoreSnapshot = async (snap) => {
+    setBusy(true);
+    setErr(null);
+    setNotice(null);
+    try {
+      await store.wsRestore(sessionId, snap.id);
+      setConfirmRestore(null);
+      setNotice(t.snapRestoredOk(snap.label || snap.id));
+      await loadAll();
+    } catch (e) {
+      setErr(translateError(e?.message || String(e), lang));
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const executeCommit = async () => {
     setBusy(true);
@@ -301,6 +357,107 @@ export function DraftManagerOverlay({ sessionId, store, onClose }) {
         <div className="vh-modal-body">
           {err && <div className="vh-error">{err}</div>}
           {notice && <div className="vh-ok-banner">{notice}</div>}
+
+          {/* Multi-Step Scratch Checkpoints for Topology Exploration */}
+          <div className="vh-snap-section">
+            <div className="vh-lib-group-title">{t.snapSectionTitle}</div>
+            {snapUnsupported ? (
+              <div className="vh-hint">{t.snapUnsupported}</div>
+            ) : (
+              <>
+                <div className="vh-snap-form">
+                  <input
+                    className="vh-input"
+                    style={{ flex: '1 1 130px' }}
+                    placeholder={t.snapLabelPlaceholder}
+                    value={snapLabel}
+                    disabled={busy}
+                    onChange={(e) => setSnapLabel(e.target.value)}
+                  />
+                  <input
+                    className="vh-input"
+                    style={{ flex: '1.4 1 160px' }}
+                    placeholder={t.snapNotePlaceholder}
+                    value={snapNote}
+                    disabled={busy}
+                    onChange={(e) => setSnapNote(e.target.value)}
+                  />
+                  <button
+                    type="button"
+                    className="vh-btn vh-btn-sm vh-btn-primary"
+                    disabled={busy}
+                    onClick={handleSaveSnapshot}
+                  >
+                    {busy ? '...' : t.snapSaveBtn}
+                  </button>
+                </div>
+
+                {snapshots.length === 0 ? (
+                  <div className="vh-hint">{t.snapEmpty}</div>
+                ) : (
+                  <div className="vh-snap-list">
+                    {[...snapshots].reverse().map((snap) => {
+                      const confirming = confirmRestore === snap.id;
+                      const ts = snap.created_at
+                        ? new Date(snap.created_at * 1000).toLocaleTimeString([], {
+                            hour: '2-digit',
+                            minute: '2-digit',
+                          })
+                        : '';
+                      return (
+                        <div key={snap.id} className="vh-snap-item-wrap">
+                          <div className="vh-diff-row">
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 }}>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                                <strong>{snap.label}</strong>
+                                <span className="vh-mini-tag">{snap.id}</span>
+                                {snap.active && <span className="vh-badge vh-badge-ok">{t.snapActiveBadge}</span>}
+                                {ts && <span className="vh-hint">{ts}</span>}
+                              </div>
+                              {snap.note && <div className="vh-hint">{snap.note}</div>}
+                            </div>
+                            {!snap.active && (
+                              <button
+                                type="button"
+                                className="vh-btn vh-btn-sm"
+                                disabled={busy}
+                                onClick={() => setConfirmRestore(confirming ? null : snap.id)}
+                              >
+                                {t.snapRestoreBtn}
+                              </button>
+                            )}
+                          </div>
+                          {confirming && (
+                            <div className="vh-env-confirm">
+                              <span>{t.snapRestoreConfirm(snap.label || snap.id)}</span>
+                              <div className="vh-actions">
+                                <button
+                                  type="button"
+                                  className="vh-btn vh-btn-sm vh-btn-amber"
+                                  disabled={busy}
+                                  onClick={() => handleRestoreSnapshot(snap)}
+                                >
+                                  {busy ? '...' : t.snapRestoreBtn}
+                                </button>
+                                <button
+                                  type="button"
+                                  className="vh-btn vh-btn-sm"
+                                  disabled={busy}
+                                  onClick={() => setConfirmRestore(null)}
+                                >
+                                  {t.btnCancel}
+                                </button>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </>
+            )}
+          </div>
 
           {loading ? (
             <div className="vh-hint">...</div>

@@ -374,6 +374,15 @@ procedure(vhCloseLibViews(lib)
   )
 )
 
+procedure(vhScratchDirty(lib)
+  let((dirty)
+    foreach(open dbGetOpenCellViews()
+      when(open~>libName == lib && dbIsCellViewModified(open)
+        dirty = cons(list(open~>cellName open~>viewName) dirty)))
+    dirty
+  )
+)
+
 procedure(vhCloseReadOnly(lib cell view)
   let((cv)
     when(vhGuiActive()

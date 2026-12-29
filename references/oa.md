@@ -40,3 +40,18 @@ Check `data.verified`. For a single edit inspect `before`, `after`, `properties`
 - `vh ws commit` writes changed views to the source and retires the workspace. Use it only for authorized writeback after verification. Check `data.committed` and re-read the source.
 - A source conflict requires review. `--force` can overwrite concurrent source changes. Never add it as an automatic retry.
 - `vh ws rollback` discards the active copy. Use it only when the changes may be discarded. If the user wants review first, leave Scratch intact.
+
+## Multi-step checkpoints for topology exploration
+
+`vh ws fork` automatically saves the clean forked state as checkpoint `s000` (`base`). During multi-round topology exploration, save named checkpoints inside Scratch before trying competing architectures or risky structural changes:
+
+```sh
+vh ws snapshot miller-comp --note "UGBW=85MHz, PM=64deg"
+vh ws restore base
+vh ws snapshot folded-cascode --note "UGBW=140MHz, PM=58deg"
+vh ws snapshots
+vh ws restore miller-comp
+```
+
+- Checkpoints live inside the Scratch directory (`_snapshots/`), exclude `.cdslck` lock files, and are removed automatically on `ws commit` or `ws rollback`.
+- `vh ws restore TARGET` accepts either a checkpoint `id` (`s001`) or `label` (`base`, `miller-comp`). Restoring never deletes other checkpoints, so you can switch freely between candidate topologies. In GUI mode with `auto_follow`, Live Stage refreshes to the restored view automatically.

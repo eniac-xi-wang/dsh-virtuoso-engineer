@@ -346,6 +346,24 @@ function createVirtuosoClientStore(ctx) {
       return rpc('wsDiff', { sessionId: String(sessionId || 'default') });
     },
 
+    async wsSnapshots(sessionId) {
+      return rpc('wsSnapshots', { sessionId: String(sessionId || 'default') });
+    },
+
+    async wsSnapshot(sessionId, opts) {
+      const entry = getEntry(sessionId);
+      const res = await rpc('wsSnapshot', { sessionId: entry.sessionId, ...(opts || {}) });
+      if (res?.state) publish(entry, res.state);
+      return res;
+    },
+
+    async wsRestore(sessionId, target) {
+      const entry = getEntry(sessionId);
+      const res = await rpc('wsRestore', { sessionId: entry.sessionId, target });
+      if (res?.state) publish(entry, res.state);
+      return res;
+    },
+
     async wsCommit(sessionId, opts) {
       const entry = getEntry(sessionId);
       const res = await rpc('wsCommit', { sessionId: entry.sessionId, ...(opts || {}) });

@@ -1530,3 +1530,33 @@
   background: var(--vh-border);
   margin: 3px 4px;
 }
+
+/* Scratch Topology Checkpoints inside Draft Manager */
+.vh-snap-section {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--vh-border);
+}
+
+.vh-snap-form {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.vh-snap-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  max-height: 185px;
+  overflow-y: auto;
+}
+
+.vh-snap-item-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}

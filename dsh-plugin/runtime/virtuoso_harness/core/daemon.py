@@ -28,6 +28,8 @@ logger = logging.getLogger(__name__)
 
 _AGENT_WRITE_METHODS = {
     "ws.fork",
+    "ws.snapshot",
+    "ws.restore",
     "ws.commit",
     "ws.rollback",
     "edit.set-param",
@@ -298,6 +300,8 @@ class Daemon:
             "journal": str(self.state / "journal.jsonl"),
             "record": str(self.recorder.path) if self.recorder else None,
             "workspace": self.sandbox.name,
+            "snapshot_count": len(self.sandbox.active.get("snapshots") or []),
+            "active_snapshot": self.sandbox.active.get("active_snapshot"),
             "display_mode": self.display_mode,
             "control_mode": self.control_mode,
             "controller": self.controller,
@@ -574,6 +578,9 @@ class Daemon:
         workspace = method in {
             "ws.fork",
             "ws.diff",
+            "ws.snapshot",
+            "ws.snapshots",
+            "ws.restore",
             "ws.commit",
             "ws.rollback",
             "edit.set-param",
@@ -587,7 +594,7 @@ class Daemon:
             raise HarnessError("E_CONN", f"Unknown method: {method}")
         if method == "eval" and params.get("timeout", 30) <= 0:
             raise HarnessError("E_SKILL", "Expected a positive timeout")
-        if not self.bridge and method != "ws.rollback":
+        if not self.bridge and method not in {"ws.rollback", "ws.snapshots"}:
             self._start()
         try:
             if workspace:
@@ -627,6 +634,30 @@ class Daemon:
                     )
                     if self.display_mode == "gui" and self.auto_follow and target_cell and target_view:
                         self._focus_view(self.sandbox.name, target_cell, target_view, target_inst)
+                elif method == "ws.snapshot":
+                    self._emit(
+                        "snapshot",
+                        f"Saved checkpoint {result['label']} ({result['id']})",
+                        workspace=self.sandbox.name,
+                        snapshot=result,
+                    )
+                elif method == "ws.restore":
+                    valid_views = set(result.get("cells_views") or [])
+                    if self.focus and (
+                        self.focus.get("lib") != self.sandbox.name
+                        or f"{self.focus.get('cell')}/{self.focus.get('view')}" not in valid_views
+                    ):
+                        self.focus = None
+                    self._emit(
+                        "restore",
+                        f"Restored checkpoint {result['label']} ({result['id']})",
+                        workspace=self.sandbox.name,
+                        snapshot=result,
+                    )
+                    if self.display_mode == "gui" and self.auto_follow:
+                        lib, cell, view = self._scratch_default_view()
+                        if lib and cell and view:
+                            self._focus_view(lib, cell, view)
                 elif method in ("ws.commit", "ws.rollback"):
                     self.focus = None
                     self._emit(

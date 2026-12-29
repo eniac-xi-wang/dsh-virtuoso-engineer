@@ -32,7 +32,7 @@ Use the quick reference below for routine commands. Open only the task-specific 
 | Group | Purpose | Examples |
 | --- | --- | --- |
 | `connect` / `daemon` | Select a project and manage its service. | `vh daemon status` · `vh daemon start --work-dir .` (target) · `vh connect HOST --work-dir DIR` (client) |
-| `ws` | Create, compare, commit or discard a Scratch copy. | `vh ws fork LIB --cell CELL` · `vh ws diff` · `vh ws commit` or `vh ws rollback` |
+| `ws` | Create, checkpoint, restore, compare, commit or discard a Scratch copy. | `vh ws fork LIB --cell CELL` · `vh ws snapshot miller --note "PM=62deg"` · `vh ws snapshots` · `vh ws restore base` · `vh ws diff` · `vh ws commit` or `vh ws rollback` |
 | `inspect` | Read libraries, connectivity, geometry and CDF parameters. | `vh inspect libs` · `vh inspect cells LIB --filter 'amp*'` · `vh inspect cell LIB CELL VIEW --geo` · `vh inspect cdf LIB CELL --inst R0` |
 | `edit` | Change instance parameters in Scratch and verify saved values. | `vh edit set-param SCRATCH CELL schematic R0 r=2k` · `vh edit patch PATCH_JSON` |
 | `sim` | Submit a job and measure its PSF on the target. | `vh sim run bench.scs` · `vh sim status ID` · `vh sim list ID` · `vh sim op ID --fields region,vds,vdsat` · `vh sim query ID 'max(out)' --analysis tran.tran` · `vh sim eval ID --file measure.py` |

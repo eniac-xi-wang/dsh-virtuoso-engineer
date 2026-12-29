@@ -167,9 +167,12 @@ vh daemon status --human
 vh inspect cell MY_LIB my_amp schematic
 vh inspect cell MY_LIB my_amp layout --geo
 
-# 2. Fork a Scratch workspace (source libraries remain read-only & untouched)
+# 2. Fork a Scratch workspace & checkpoint competing topologies (source stays read-only)
 vh ws fork MY_LIB
 vh edit set-param MY_LIB my_amp schematic M1 w=2u
+vh ws snapshot miller-comp --note "UGBW=85MHz, PM=64deg"
+vh ws restore base          # jump back to clean baseline without losing miller-comp
+vh ws snapshots --human
 vh ws diff --human
 
 # 3. Queue an async Spectre / OCEAN simulation and query PSF results
@@ -207,7 +210,7 @@ Agents load `SKILL.md` by default and consult focused topic references ([`connec
 | Feature | What It Gives You |
 | :--- | :--- |
 | **Live Virtuoso Canvas + 1-Click Take Over** | Real-time RFB stream over SSH (`@novnc/novnc`) with a **Host-side input gate** in Watch mode. Click **Take Over** to edit directly with mouse/keyboard (daemon locks out agent writes with `E_LOCK`), use quick Cadence actions (`Check & Save`, `Fit (f)`, `Undo (u)`, `Library Manager`), and **Save & Hand Back** without restarting Virtuoso. |
-| **Scratch-First OpenAccess Safety** | Every schematic/layout mutation runs inside an isolated OA Scratch library (`vh ws fork`). Inspect structured diffs visually or via `vh ws diff`, then explicitly **Commit** or **Discard** — formal libraries are never silently modified. |
+| **Scratch-First OpenAccess Safety + Checkpoints** | Every schematic/layout mutation runs inside an isolated OA Scratch library (`vh ws fork`). Save named multi-step checkpoints (`vh ws snapshot` / `vh ws restore`) for non-destructive topology exploration, inspect structured diffs visually or via `vh ws diff`, then explicitly **Commit** or **Discard** — formal libraries are never silently modified. |
 | **Interactive Bode & Waveform Viewer** | Auto-detects AC complex sweeps (stacked Magnitude dB + Phase deg with `-3 dB` / UGBW / PM markers) vs. transient waveforms, with A/B delta cursors, drag-zoom, Log/Linear axes, `--compare` pre/post-layout overlays, Light/Dark themes, and 2x HiDPI PNG & CSV export. |
 | **Built-In Library Browser & Doctor** | Browse categorized libraries (*Active Draft*, *Design*, *PDK*, *Built-in*) and focus any schematic/layout view in Virtuoso with one click. Run `doctor` anytime to verify Virtuoso, Spectre, `strmout`, VNC, Fluxbox, Pillow, KLayout, and DRC/LVS/PEX. |
 | **Async Simulations & Python PSF Eval** | Spectre, OCEAN, and DRC/LVS/PEX jobs run asynchronously with live status badges and automatic agent follow-up on completion (paused while a human holds control). Run arbitrary Python measurements directly inside the job directory via `vh sim eval`. |

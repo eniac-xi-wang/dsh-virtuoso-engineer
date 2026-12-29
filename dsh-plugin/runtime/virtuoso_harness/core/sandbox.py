@@ -1,15 +1,27 @@
-"""One persistent Scratch library per project. Only commit targets the source."""
+"""One persistent Scratch library per project with multi-step checkpoints.
 
+Only explicit commit targets the source library. Snapshots live inside the
+Scratch directory and are cleaned up automatically on commit or rollback.
+"""
+
+import copy
 import json
 import logging
+import re
+import secrets
 import shutil
 from pathlib import Path
 from tempfile import mkdtemp
+from time import time
 
 from ..driver import oa_edit
 from ..driver.bridge_adapter import call
 from ..output import json_line
 from .protocol import HarnessError
+
+_SNAPSHOT_LABEL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+_MAX_SNAPSHOTS = 50
+_COPY_IGNORE = shutil.ignore_patterns("*.cdslck*", "vhUndo*")
 
 
 def _patch(method, params):
@@ -52,6 +64,19 @@ class Sandbox:
             return
         if not self.name:
             raise HarnessError("E_SANDBOX", "Run vh ws fork first")
+        if method == "ws.snapshot":
+            label = (params.get("label") or "").strip()
+            if label and not _SNAPSHOT_LABEL_RE.fullmatch(label):
+                raise HarnessError(
+                    "E_SANDBOX",
+                    "Invalid snapshot label (use 1-64 alphanumeric, '.', '_' or '-' characters)",
+                )
+            return None
+        if method == "ws.restore":
+            target = (params.get("target") or "").strip()
+            if not target:
+                raise HarnessError("E_SANDBOX", "Snapshot id or label is required")
+            return None
         if not method.startswith("edit."):
             return
         param_groups = {}
@@ -135,14 +160,158 @@ class Sandbox:
             for row in views:
                 row[5:5] = [Path(path).stat().st_mtime_ns for path in row[2:4]]
             info = dict(workspace=folder.name, source=lib, cell=cell, tech_lib=tech_name)
-            self.active = dict(info, views=views)
+            self.active = dict(info, views=views, snapshots=[], next_snapshot_seq=0, active_snapshot=None)
             self._save_manifest()
-            return dict(info, views=len(views))
+            # Automatically capture the clean forked baseline as s000 ("base") so
+            # multi-round topology exploration can always return to baseline without
+            # discarding other saved checkpoints.
+            base = self._write_snapshot(
+                label="base",
+                note="Forked baseline",
+                cells_views=sorted(f"{row[0]}/{row[1]}" for row in views),
+            )
+            return dict(info, views=len(views), baseline_snapshot=base["id"])
         except Exception:
             if mounted:
                 call(bridge, "vhUseLib", "")
             shutil.rmtree(folder, ignore_errors=True)
             raise
+
+    def _snapshots_root(self) -> Path:
+        root = self.directory / "_snapshots"
+        root.mkdir(mode=0o700, parents=True, exist_ok=True)
+        return root
+
+    def _snapshot_public(self, entry: dict) -> dict:
+        return {
+            "id": entry["id"],
+            "label": entry["label"],
+            "note": entry.get("note") or "",
+            "created_at": entry.get("created_at"),
+            "views": len(entry.get("cells_views") or []),
+            "cells_views": list(entry.get("cells_views") or []),
+            "active": self.active.get("active_snapshot") == entry["id"],
+        }
+
+    def _write_snapshot(self, *, label: str | None, note: str | None, cells_views: list[str]) -> dict:
+        snapshots = self.active.setdefault("snapshots", [])
+        if len(snapshots) >= _MAX_SNAPSHOTS:
+            raise HarnessError(
+                "E_SANDBOX", f"Snapshot limit reached ({_MAX_SNAPSHOTS}); commit or roll back Scratch"
+            )
+        seq = int(self.active.get("next_snapshot_seq", len(snapshots) + 1))
+        snap_id = f"s{seq:03d}"
+        resolved_label = (label or "").strip() or snap_id
+        if any(s["label"] == resolved_label or s["id"] == resolved_label for s in snapshots):
+            raise HarnessError("E_SANDBOX", f"Snapshot label already exists: {resolved_label}")
+        clean_note = str(note or "").strip()[:240]
+
+        live_lib = self.directory / self.name
+        if not live_lib.is_dir():
+            raise HarnessError("E_SANDBOX", f"Missing Scratch library directory: {live_lib}")
+
+        snap_root = self._snapshots_root()
+        stage_dir = snap_root / f".tmp_{snap_id}_{secrets.token_hex(4)}"
+        final_dir = snap_root / snap_id
+        try:
+            stage_dir.mkdir(mode=0o700, parents=True, exist_ok=False)
+            shutil.copytree(live_lib, stage_dir / "lib", ignore=_COPY_IGNORE)
+            stage_dir.rename(final_dir)
+        except Exception as exc:
+            shutil.rmtree(stage_dir, ignore_errors=True)
+            raise HarnessError("E_SANDBOX", f"Failed to capture Scratch snapshot: {exc}") from exc
+
+        entry = {
+            "id": snap_id,
+            "label": resolved_label,
+            "note": clean_note,
+            "created_at": round(time(), 3),
+            "cells_views": sorted(set(cells_views)),
+            "views_snapshot": copy.deepcopy(self.active.get("views", [])),
+        }
+        snapshots.append(entry)
+        self.active["next_snapshot_seq"] = seq + 1
+        self.active["active_snapshot"] = snap_id
+        self._save_manifest()
+        return {**self._snapshot_public(entry), "workspace": self.name}
+
+    def snapshot(self, bridge, *, label: str | None = None, note: str | None = None) -> dict:
+        if bridge:
+            try:
+                dirty = call(bridge, "vhScratchDirty", self.name) or []
+            except HarnessError:
+                dirty = []
+            if dirty:
+                names = ", ".join(f"{row[0]}/{row[1]}" for row in dirty)
+                raise HarnessError(
+                    "E_LOCK", f"Save or discard unsaved edits in Scratch before snapshotting: {names}"
+                )
+        tracked = [f"{row[0]}/{row[1]}" for row in self.active.get("views", [])]
+        if bridge:
+            extra = [f"{c}/{v}" for c, v in self._discover_scratch_views(bridge)]
+            tracked.extend(extra)
+        return self._write_snapshot(label=label, note=note, cells_views=tracked)
+
+    def list_snapshots(self) -> dict:
+        snapshots = self.active.get("snapshots") or []
+        return {
+            "workspace": self.name,
+            "source": self.active.get("source"),
+            "active_snapshot": self.active.get("active_snapshot"),
+            "snapshots": [self._snapshot_public(entry) for entry in snapshots],
+        }
+
+    def restore(self, bridge, target: str) -> dict:
+        target = str(target or "").strip()
+        snapshots = self.active.get("snapshots") or []
+        entry = next(
+            (s for s in snapshots if s["id"] == target or s["label"] == target),
+            None,
+        )
+        if not entry:
+            raise HarnessError("E_SANDBOX", f"Unknown Scratch snapshot: {target}")
+
+        snap_lib = self.directory / "_snapshots" / entry["id"] / "lib"
+        if not snap_lib.is_dir():
+            raise HarnessError("E_SANDBOX", f"Missing snapshot files for {entry['id']}")
+
+        live_lib = self.directory / self.name
+        token = secrets.token_hex(4)
+        staging = self.directory / f".restore_tmp_{token}"
+        backup = self.directory / f".restore_old_{token}"
+
+        if bridge:
+            call(bridge, "vhCloseLibViews", self.name)
+
+        moved_old = False
+        try:
+            shutil.copytree(snap_lib, staging, ignore=_COPY_IGNORE)
+            if live_lib.exists():
+                live_lib.rename(backup)
+                moved_old = True
+            staging.rename(live_lib)
+        except Exception as exc:
+            shutil.rmtree(staging, ignore_errors=True)
+            if moved_old and not live_lib.exists() and backup.exists():
+                try:
+                    backup.rename(live_lib)
+                except OSError:
+                    pass
+            raise HarnessError("E_SANDBOX", f"Failed to restore snapshot {entry['id']}: {exc}") from exc
+        else:
+            shutil.rmtree(backup, ignore_errors=True)
+
+        if bridge:
+            self.attach(bridge)
+
+        self.active["views"] = copy.deepcopy(entry.get("views_snapshot", []))
+        self.active["active_snapshot"] = entry["id"]
+        self._save_manifest()
+        return {
+            "restored": True,
+            **self._snapshot_public(entry),
+            "workspace": self.name,
+        }
 
     def discard(self, bridge):
         if bridge:
@@ -185,6 +354,12 @@ class Sandbox:
         if method == "ws.rollback":
             self.discard(bridge)
             return {"rolled_back": True}
+        if method == "ws.snapshot":
+            return self.snapshot(bridge, label=params.get("label"), note=params.get("note"))
+        if method == "ws.snapshots":
+            return self.list_snapshots()
+        if method == "ws.restore":
+            return self.restore(bridge, params["target"])
         path = str(self.directory / self.name)
         if groups:
             param_groups = groups["param_groups"]
@@ -212,9 +387,15 @@ class Sandbox:
                 edit_res = oa_edit.edit(
                     bridge, self.name, path, param_groups, patch=method == "edit.patch"
                 )
+                if self.active.get("active_snapshot") is not None:
+                    self.active["active_snapshot"] = None
+                    self._save_manifest()
                 if not structural_ops:
                     return edit_res
                 results.update(edit_res)
+            if self.active.get("active_snapshot") is not None:
+                self.active["active_snapshot"] = None
+                self._save_manifest()
             results.setdefault("verified", True)
             return results
 

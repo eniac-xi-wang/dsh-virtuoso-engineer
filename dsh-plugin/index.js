@@ -318,6 +318,21 @@ export function apply(ctx, config = {}) {
             const data = await service.wsDiff(sessionId);
             return { ok: true, value: data };
           }
+          if (endpoint === 'wsSnapshots') {
+            const data = await service.wsSnapshots(sessionId);
+            return { ok: true, value: data };
+          }
+          if (endpoint === 'wsSnapshot') {
+            const data = await service.wsSnapshot(sessionId, {
+              label: body.label,
+              note: body.note,
+            });
+            return { ok: true, value: data };
+          }
+          if (endpoint === 'wsRestore') {
+            const data = await service.wsRestore(sessionId, body.target);
+            return { ok: true, value: data };
+          }
           if (endpoint === 'wsCommit') {
             const data = await service.wsCommit(sessionId, { force: Boolean(body.force) });
             return { ok: true, value: data };

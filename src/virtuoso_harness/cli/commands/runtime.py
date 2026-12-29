@@ -94,7 +94,7 @@ def register(commands, options):
         help="Run read-only preflight checks on the daemon host without checking out licenses",
     )
 
-    ws = group("ws", "Fork, compare, roll back or commit a Scratch library")
+    ws = group("ws", "Fork, checkpoint, restore, compare, roll back or commit a Scratch library")
     fork = command(ws, "fork", "ws.fork")
     fork.add_argument("lib")
     fork.add_argument("--cell")
@@ -105,6 +105,21 @@ def register(commands, options):
     )
     fork.add_argument("--tech", help="Optional technology library to bind with --create-lib")
     fork.add_argument("--seed-cell", help="Optional initial empty cell name when using --create-lib")
+    ws_snap = command(
+        ws, "snapshot", "ws.snapshot", help="Save a named checkpoint of the active Scratch library"
+    )
+    ws_snap.add_argument("label", nargs="?", help="Optional checkpoint label (e.g. miller-comp)")
+    ws_snap.add_argument("--note", help="Short engineering note (e.g. UGBW=120MHz, PM=62deg)")
+    command(
+        ws, "snapshots", "ws.snapshots", help="List saved Scratch checkpoints in chronological order"
+    )
+    ws_restore = command(
+        ws,
+        "restore",
+        "ws.restore",
+        help="Restore Scratch to a previous checkpoint without deleting other checkpoints",
+    )
+    ws_restore.add_argument("target", help="Checkpoint id (e.g. s001) or label (e.g. base)")
     ws_diff = command(ws, "diff", "ws.diff")
     ws_diff.add_argument(
         "--all", action="store_true", help="Include empty/default CDF parameters on added/removed instances"
