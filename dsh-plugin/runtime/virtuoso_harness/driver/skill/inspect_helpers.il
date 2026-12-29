@@ -470,8 +470,17 @@ procedure(vhCloseReadOnly(lib cell view)
   )
 )
 
-procedure(vhFocusView(lib cell view instName)
-  let((win cv inst existing vt opened)
+procedure(vhToFloat(v)
+  cond(
+    (floatp(v) v)
+    (fixp(v) float(v))
+    (stringp(v) atof(v))
+    (t 0.0)
+  )
+)
+
+procedure(vhFocusView(lib cell view instName @optional bbox)
+  let((win cv inst existing vt opened x1 y1 x2 y2 pad)
     if(!vhGuiActive() then nil
     else
       unless(ddGetObj(lib cell view)
@@ -497,7 +506,17 @@ procedure(vhFocusView(lib cell view instName)
             (t nil))))
       when(vhValidWin(win)
         vhPreviewWin = win
-        vhFitWindow(win)
+        if(listp(bbox) && length(bbox) == 4 then
+          x1 = vhToFloat(nth(0 bbox))
+          y1 = vhToFloat(nth(1 bbox))
+          x2 = vhToFloat(nth(2 bbox))
+          y2 = vhToFloat(nth(3 bbox))
+          pad = max(1.5 0.75 * max(abs(x2 - x1) abs(y2 - y1)))
+          errset(hiRaiseWindow(win) nil)
+          errset(hiZoomIn(win list(list(min(x1 x2) - pad min(y1 y2) - pad)
+                                   list(max(x1 x2) + pad max(y1 y2) + pad))) nil)
+        else
+          vhFitWindow(win))
         when(instName && instName != ""
           cv = car(errset(geGetEditCellView(win) nil))
           inst = when(cv dbFindAnyInstByName(cv instName))
@@ -1635,5 +1654,155 @@ procedure(vhRouteBus(cv segments viaMap netName)
         prevLayer = lyr
         prevPt = p1))
     list(segsCreated viasCreated)
+  )
+)
+
+procedure(vhTechConstraints(libName)
+  let((dd tf cg rules vias seenVias targetDefs)
+    dd = ddGetObj(libName)
+    unless(dd
+      vhFail("E_SANDBOX" sprintf(nil "Missing library %s" libName)))
+    tf = car(errset(techGetTechFile(dd) nil))
+    unless(tf
+      vhFail("E_SANDBOX" sprintf(nil "No techfile bound to library %s" libName)))
+    cg = or(
+      car(errset(cstFindConstraintGroupIn(tf "foundry") nil))
+      car(errset(cstFindConstraintGroupIn(tf "default") nil)))
+    targetDefs = list(
+      "minWidth" "minSpacing" "minSameNetSpacing" "minArea"
+      "minOppExtension" "minEnclosure" "minExtensionDistance" "viaSpacing")
+    rules = nil
+    when(cg
+      foreach(c cg~>objects
+        when(member(c~>defName targetDefs)
+          rules = cons(list(c~>defName c~>layers c~>value) rules))))
+    vias = nil
+    seenVias = makeTable("vhSeenVias" nil)
+    foreach(vd tf~>viaDefs
+      let((l1 l2 cut key)
+        l1 = car(errset(vd~>layer1~>name nil))
+        l2 = car(errset(vd~>layer2~>name nil))
+        cut = when(listp(vd~>params) car(vd~>params))
+        when(stringp(l1) && stringp(l2) && stringp(cut)
+          key = sprintf(nil "%s|%s|%s" l1 l2 cut)
+          unless(seenVias[key]
+            seenVias[key] = t
+            vias = cons(list(l1 l2 cut vd~>name) vias)))))
+    list(tf~>libName reverse(rules) reverse(vias))
+  )
+)
+
+procedure(vhCleanLabelText(txt)
+  when(stringp(txt) && txt != ""
+    let((trimmed)
+      trimmed = pcreReplace(pcreCompile("^\\s+|\\s+$") txt "" 0)
+      when(trimmed != "" &&
+           !pcreMatchp("^&" trimmed) &&
+           !pcreMatchp("\\n" trimmed) &&
+           !pcreMatchp("\\s" trimmed) &&
+           !pcreMatchp("^\\[@" trimmed)
+        trimmed)))
+)
+
+procedure(vhQueryRegion(lib cell view x1 y1 x2 y2)
+  let((already cv ov insts nets layers seenI seenN seenL box fx1 fy1 fx2 fy2)
+    unless(ddGetObj(lib cell view)
+      vhFail("E_SANDBOX" sprintf(nil "Missing view %s/%s/%s" lib cell view)))
+    already = dbFindOpenCellView(ddGetObj(lib) cell view)
+    cv = or(already dbOpenCellViewByType(lib cell view nil "r"))
+    unless(cv
+      vhFail("E_SANDBOX" sprintf(nil "Cannot open %s/%s/%s for region query" lib cell view)))
+    fx1 = vhToFloat(x1)  fy1 = vhToFloat(y1)
+    fx2 = vhToFloat(x2)  fy2 = vhToFloat(y2)
+    box = list(list(min(fx1 fx2) min(fy1 fy2))
+               list(max(fx1 fx2) max(fy1 fy2)))
+    ov = car(errset(dbGetOverlaps(cv box t 4) nil))
+    insts = nil  nets = nil  layers = nil
+    seenI = makeTable("vhQRI" nil)
+    seenN = makeTable("vhQRN" nil)
+    seenL = makeTable("vhQRL" nil)
+    foreach(item ov
+      let((topObj leafObj isHier nm cellN lyr netN cleanL)
+        if(listp(item) then
+          isHier = t
+          topObj = car(item)
+          leafObj = car(last(item))
+        else
+          isHier = nil
+          topObj = item
+          leafObj = item)
+        when(topObj && member(topObj~>objType list("inst" "mosaic"))
+          nm = topObj~>name
+          cellN = topObj~>cellName
+          when(stringp(nm) && !seenI[nm]
+            seenI[nm] = t
+            insts = cons(list(nm or(cellN "")) insts))
+          foreach(it topObj~>instTerms
+            netN = car(errset(it~>net~>name nil))
+            when(stringp(netN) && netN != "" && !seenN[netN]
+              seenN[netN] = t
+              nets = cons(netN nets))))
+        when(leafObj
+          lyr = car(errset(leafObj~>layerName nil))
+          when(stringp(lyr) && lyr != "" && !seenL[lyr]
+            seenL[lyr] = t
+            layers = cons(lyr layers))
+          unless(isHier
+            netN = car(errset(leafObj~>net~>name nil))
+            when(stringp(netN) && netN != "" && !seenN[netN]
+              seenN[netN] = t
+              nets = cons(netN nets))
+            when(leafObj~>objType == "label"
+              cleanL = vhCleanLabelText(car(errset(leafObj~>theLabel nil)))
+              when(cleanL && !seenN[cleanL]
+                seenN[cleanL] = t
+                nets = cons(cleanL nets)))))))
+    unless(already
+      errset(dbClose(cv) nil))
+    list(reverse(insts) reverse(nets) reverse(layers))
+  )
+)
+
+procedure(vhLayoutPins(lib cell view)
+  let((already cv out)
+    unless(ddGetObj(lib cell view)
+      vhFail("E_SANDBOX" sprintf(nil "Missing view %s/%s/%s" lib cell view)))
+    already = dbFindOpenCellView(ddGetObj(lib) cell view)
+    cv = or(already dbOpenCellViewByType(lib cell view nil "r"))
+    unless(cv
+      vhFail("E_SANDBOX" sprintf(nil "Cannot open %s/%s/%s for pin extraction" lib cell view)))
+    out = nil
+    ; 1. Formal OA terminal pins (exact center of each pin figure)
+    foreach(term cv~>terminals
+      let((tname)
+        tname = term~>name
+        when(stringp(tname) && tname != ""
+          foreach(pin term~>pins
+            foreach(fig pin~>figs
+              let((bb lyr cx cy)
+                bb = fig~>bBox
+                lyr = fig~>layerName
+                when(bb && stringp(lyr)
+                  cx = (caar(bb) + caadr(bb)) / 2.0
+                  cy = (cadar(bb) + cadadr(bb)) / 2.0
+                  out = cons(list(tname lyr cx cy "pin") out))))))))
+    ; 2. Top-level net-tagged shapes and clean top-level labels on routing/text layers
+    foreach(sh cv~>shapes
+      let((ot lyr bb cx cy nm cleanL)
+        ot = sh~>objType
+        lyr = sh~>layerName
+        cond(
+          (ot == "label" && stringp(lyr)
+            cleanL = vhCleanLabelText(sh~>theLabel)
+            when(cleanL && sh~>xy
+              out = cons(list(cleanL lyr float(car(sh~>xy)) float(cadr(sh~>xy)) "label") out)))
+          (stringp(lyr) && sh~>net && stringp(sh~>net~>name) && sh~>net~>name != "" && sh~>bBox
+            bb = sh~>bBox
+            cx = (caar(bb) + caadr(bb)) / 2.0
+            cy = (cadar(bb) + cadadr(bb)) / 2.0
+            out = cons(list(sh~>net~>name lyr cx cy "shape") out)))))
+    unless(already
+      errset(dbClose(cv) nil))
+    reverse(out)
   )
 )

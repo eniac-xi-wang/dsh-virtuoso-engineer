@@ -71,23 +71,47 @@ vh snap layout SCRATCH CELL layout --render-side remote
 vh snap layout SCRATCH CELL layout --drc-report /path/to/drc.lyrdb --render-side remote
 ```
 
-## 4. Async DRC / LVS / PEX & Pre/Post-Layout Comparison
+## 4. Unified DRC / LVS / PEX Verification (`vh sim verify`) & Pre/Post-Layout Comparison
 
-Submit site verification scripts (or KLayout `.drc`/`.lvs` scripts, or commands configured via `VH_DRC_CMD` / `VH_LVS_CMD` / `VH_PEX_CMD`) through the existing async `sim` queue:
+Run unified verification directly from OA layout/schematic via `vh sim verify`:
 
 ```sh
-vh sim run verify_drc.sh --engine drc
-vh sim run verify_lvs.sh --engine lvs
-vh sim run extract_pex.sh --engine pex
-vh sim status RUN_ID   # includes compact `data.summary` (violations, MATCH/MISMATCH, netlist_path)
+# 1. Unified DRC (auto-selects Calibre/Assura/PVS when --deck + binary exist, or OA Techfile + KLayout pre-signoff):
+vh sim verify SCRATCH CELL layout --mode drc
+vh sim verify SCRATCH CELL layout --mode drc --engine calibre --deck /path/to/calibre.drc
+
+# 2. Unified LVS (exports GDS + SPICE/CDL source netlist, checks connectivity shorts/opens & OA parity, or runs foundry LVS):
+vh sim verify SCRATCH CELL layout --mode lvs --schem-view schematic
+vh sim verify SCRATCH CELL layout --mode lvs --engine calibre --deck /path/to/calibre.lvs
+
+# 3. Generate reproducible Calibre/Assura/PVS runset package without executing binary (useful for offline/staging):
+vh sim verify SCRATCH CELL layout --mode pex --engine calibre --deck /path/to/calibre.rcx --generate-only
+
+# 4. Overlay DRC report directly onto high-DPI layout snapshot:
+vh snap layout SCRATCH CELL layout --drc-report <data.drc_report_path> --render-side remote
+
+# 5. Zoom Live Virtuoso directly onto a violation box (also happens on click in Live Stage Review Card):
+vh daemon focus SCRATCH CELL layout --bbox X1,Y1,X2,Y2
 ```
 
-Call `virtuoso_track_sim` after submitting so DSH tracks progress in the Session panel and wakes you upon completion.
+Every `vh sim verify` run:
+- Automatically exports GDSII (`strmout`) and (for LVS/PEX) SPICE/CDL source netlist (`vh inspect netlist --format spice`).
+- Back-annotates DRC violation boxes onto overlapping OA instances and nets (`annotated_violations`).
+- Emits an interactive Live Stage Review Card with clickable rows that zoom live Virtuoso to the exact violation box, clearly distinguishing `foundry-signoff` vs `pre-signoff` (`OA techfile + KLayout`).
 
-Once PEX produces a parasitic netlist (`data.summary.netlist_path`), run post-layout Spectre simulation (`POST_ID`) and compare directly against pre-layout (`PRE_ID`):
+For standalone site verification scripts, you can still queue them directly via `vh sim run verify_drc.sh --engine drc` (configured via `VH_DRC_CMD` / `VH_LVS_CMD` / `VH_PEX_CMD`).
+
+### Pre-Layout vs. Post-Layout (PEX) Scorecard & Waveform Comparison
+
+Once PEX produces a parasitic netlist (`*.pex.netlist`, `*.dspf`, `*.pex.scs`), either compare an existing post-layout run (`POST_ID`) or let `vh sim scorecard` automatically substitute the DUT subckt in your testbench, run post-layout Spectre, count parasitic R/C elements, and push a side-by-side comparison Review Card:
 
 ```sh
+# Auto-substitute subckt with PEX netlist, run post-layout Spectre, and compare deltas (ΔAv0, ΔUGBW, ΔPM):
+vh sim scorecard PRE_ID --pex-netlist cell.pex.netlist --testbench tb.scs --subckt ota_top --ac-signal vout --spec '{"av0_db":">=80","pm_deg":">=60"}'
+
+# Or compare two completed runs directly:
+vh sim scorecard PRE_ID --post-run POST_ID --ac-signal vout
 vh snap wave PRE_ID out --analysis ac.ac --compare POST_ID:ac.ac
 ```
 
-The overlay plot shows both curves together and reports automatic degradation deltas (`Δf-3dB`, `ΔUGBW`, `ΔPM`, `ΔVpp`) in the header and `data.deltas`.
+The Scorecard comparison flags any spec regression (`Pre PASS -> Post FAIL/WARN`), while the overlay wave plot reports automatic degradation deltas (`Δf-3dB`, `ΔUGBW`, `ΔPM`, `ΔVpp`).

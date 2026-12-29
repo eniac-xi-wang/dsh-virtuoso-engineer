@@ -335,6 +335,15 @@ export function registerVirtuosoTools(ctx) {
                     properties: {
                       cells: { type: 'array', items: { type: 'string' } },
                       status: { type: 'string', enum: ['pass', 'warn', 'fail', 'info'] },
+                      focus_bbox: {
+                        type: 'array',
+                        items: { type: 'number' },
+                        description: 'Optional [x1, y1, x2, y2] micron box to zoom Virtuoso to when clicking this row.',
+                      },
+                      focus_inst: {
+                        type: 'string',
+                        description: 'Optional Virtuoso instance name to select alongside focus_bbox.',
+                      },
                     },
                     required: ['cells'],
                   },

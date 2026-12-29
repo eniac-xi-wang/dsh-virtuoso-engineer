@@ -340,11 +340,23 @@ class Daemon:
             return scratch, views[0][0], views[0][1]
         return None, None, None
 
-    def _focus_view(self, lib: str, cell: str, view: str, inst: str | None = None, *, strict=False):
+    def _focus_view(
+        self,
+        lib: str,
+        cell: str,
+        view: str,
+        inst: str | None = None,
+        *,
+        bbox: list[float] | None = None,
+        strict=False,
+    ):
         if self.display_mode != "gui" or not self.bridge:
             return None
         try:
-            opened = call(self.bridge, "vhFocusView", lib, cell, view, inst)
+            args = [lib, cell, view, inst]
+            if bbox is not None:
+                args.append(bbox)
+            opened = call(self.bridge, "vhFocusView", *args)
             if not opened:
                 msg = f"GUI preview window did not open for {lib}/{cell}/{view}"
                 if strict:
@@ -356,9 +368,12 @@ class Daemon:
                 "cell": cell,
                 "view": view,
                 "inst": inst,
+                **({"bbox": bbox} if bbox else {}),
                 "updated_at": round(time(), 3),
             }
-            label = f"{lib}/{cell}/{view}" + (f" ({inst})" if inst else "")
+            label = f"{lib}/{cell}/{view}" + (f" ({inst})" if inst else "") + (
+                f" [{bbox[0]:.2f},{bbox[1]:.2f}]" if bbox else ""
+            )
             self._emit("focus", f"Focused {label}", **self.focus)
             return self.focus
         except HarnessError:
@@ -555,14 +570,31 @@ class Daemon:
                 raise HarnessError("E_SANDBOX", "daemon.focus requires a GUI daemon (--display gui)")
             if not self.bridge:
                 self._start()
+            raw_bbox = params.get("bbox")
+            bbox = None
+            if isinstance(raw_bbox, str) and raw_bbox.strip():
+                try:
+                    parts = [float(x.strip()) for x in raw_bbox.split(",")]
+                    if len(parts) != 4:
+                        raise ValueError("bbox must have 4 comma-separated floats")
+                    bbox = parts
+                except ValueError as exc:
+                    raise HarnessError("E_CONN", f"Invalid --bbox {raw_bbox!r}: {exc}") from exc
+            elif isinstance(raw_bbox, list) and len(raw_bbox) == 4:
+                bbox = [float(x) for x in raw_bbox]
             return self._focus_view(
-                params["lib"], params["cell"], params["view"], params.get("inst"), strict=True
+                params["lib"],
+                params["cell"],
+                params["view"],
+                params.get("inst"),
+                bbox=bbox,
+                strict=True,
             )
         if method == "api.search":
             return search(**params, bridge=self.bridge)
         if method in self.jobs.methods:
             dispatch_params = params
-            if method in ("sim.run", "sim.sweep"):
+            if method in ("sim.run", "sim.sweep", "sim.scorecard"):
                 dispatch_params = {
                     **params,
                     "_project": self.sandbox.active_project,
@@ -642,6 +674,9 @@ class Daemon:
         elif method == "snap.schematic":
             if not params.get("lib") or not params.get("cell"):
                 raise HarnessError("E_RENDER", "snap.schematic requires lib and cell")
+        elif method == "sim.verify":
+            if not params.get("lib") or not params.get("cell"):
+                raise HarnessError("E_SIM", "sim.verify requires lib and cell")
         elif method not in {
             "eval",
             "inspect.libs",
@@ -820,6 +855,49 @@ class Daemon:
                     view=view,
                     metadata=result.metadata,
                 )
+                return result
+            if method == "sim.verify":
+                from ..oob import verify_pipeline
+
+                out_card_raw = params.get("out_card")
+                out_card = (
+                    (self.work_dir / Path(out_card_raw).expanduser()).resolve()
+                    if out_card_raw
+                    else None
+                )
+                layers_raw = params.get("layers")
+                layers_list = (
+                    [x.strip() for x in str(layers_raw).split(",") if x.strip()]
+                    if isinstance(layers_raw, str)
+                    else (list(layers_raw) if isinstance(layers_raw, list) else None)
+                )
+                result = verify_pipeline.run_verify(
+                    self.bridge,
+                    self.layouts,
+                    self.jobs,
+                    self.sandbox.active_project_dir or self.work_dir,
+                    self.state,
+                    lib=params["lib"],
+                    cell=params["cell"],
+                    view=params.get("view") or "layout",
+                    schem_view=params.get("schem_view") or "schematic",
+                    mode=params.get("mode") or "drc",
+                    engine=params.get("engine") or "auto",
+                    deck=params.get("deck"),
+                    defines=params.get("define"),
+                    layers=layers_list,
+                    xcell=params.get("xcell"),
+                    generate_only=bool(params.get("generate_only", False)),
+                    wait=bool(params.get("wait", True)),
+                    timeout=float(params.get("timeout", 300.0)),
+                    out_card=out_card,
+                )
+                if isinstance(result, dict) and result.get("card"):
+                    self._emit(
+                        "review.card",
+                        result["card"].get("title") or f"Verification ({params.get('mode', 'drc').upper()})",
+                        card=result["card"],
+                    )
                 return result
             if method == "eval":
                 result = evaluate(self.bridge, **params)

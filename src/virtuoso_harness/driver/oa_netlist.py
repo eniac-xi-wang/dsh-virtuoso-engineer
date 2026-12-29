@@ -486,6 +486,85 @@ def check_against_spectre(exported: dict, spectre_text: str) -> dict:
     }
 
 
+def _spice_inst_name(inst: dict, model: str, nodes: list[str]) -> str:
+    name = inst["name"]
+    low_m = model.lower()
+    low_c = inst["cell"].lower()
+    if inst["is_subckt"]:
+        return name if name[:1].upper() == "X" else f"X{name}"
+    if any(k in low_m or k in low_c for k in ("nch", "pch", "nmos", "pmos", "nfet", "pfet")):
+        return name if name[:1].upper() == "M" else f"M{name}"
+    if any(k in low_m or k in low_c for k in ("res", "rppoly", "rnpoly", "rnod", "rpod")):
+        return name if name[:1].upper() == "R" else f"R{name}"
+    if any(k in low_m or k in low_c for k in ("cap", "mim", "mom", "crtmom")):
+        return name if name[:1].upper() == "C" else f"C{name}"
+    if any(k in low_m or k in low_c for k in ("ind", "spiral")):
+        return name if name[:1].upper() == "L" else f"L{name}"
+    if any(k in low_m or k in low_c for k in ("dio", "ndio", "pdio")):
+        return name if name[:1].upper() == "D" else f"D{name}"
+    if any(k in low_m or k in low_c for k in ("npn", "pnp", "bjt")):
+        return name if name[:1].upper() == "Q" else f"Q{name}"
+    if len(nodes) == 4 and name[:1].upper() == "M":
+        return name
+    return name
+
+
+def format_spice_netlist(raw_export, *, subckt: bool = True) -> dict:
+    """Convert raw vhExportNetlistData output into SPICE/CDL netlist text for LVS/PEX."""
+    base = format_spectre_netlist(raw_export, subckt=subckt)
+    top_lib = base["lib"]
+    top_cell = base["cell"]
+    top_view = base["view"]
+    oa_hash = base["oa_hash"]
+
+    # Re-render canonical cells in topological order as SPICE/CDL syntax
+    top_lib_r, top_cell_r, top_view_r, raw_cells = raw_export
+    cells_by_key = {}
+    for item in raw_cells or []:
+        rec = _normalize_cell_record(item)
+        cells_by_key[f"{rec['lib']}/{rec['cell']}/{rec['view']}"] = rec
+    ordered_keys = _topo_order(cells_by_key, f"{top_lib_r}/{top_cell_r}/{top_view_r}")
+
+    lines = [
+        "* Generated natively from Cadence Virtuoso OA schematic by Virtuoso Harness",
+        f"* Source: {top_lib}/{top_cell}/{top_view}",
+        f"* OA Fingerprint: {oa_hash}",
+        "",
+    ]
+    for key in ordered_keys:
+        rec = cells_by_key[key]
+        cname = rec["cell"]
+        cinfo = base["cells"][cname]
+        is_top = key == f"{top_lib_r}/{top_cell_r}/{top_view_r}"
+        emit_as_subckt = (not is_top) or subckt
+        pins = cinfo["pins"]
+        if emit_as_subckt:
+            pin_clause = f" {' '.join(pins)}" if pins else ""
+            lines.append(f".SUBCKT {cname}{pin_clause}")
+        for entry in cinfo["instances"]:
+            sp_name = _spice_inst_name(
+                {
+                    "name": entry["name"],
+                    "cell": entry["master"].split("/", 1)[-1],
+                    "is_subckt": entry["is_subckt"],
+                },
+                entry["model"],
+                entry["nodes"],
+            )
+            node_str = " ".join(entry["nodes"])
+            param_str = " ".join(f"{k}={v}" for k, v in entry["params"].items())
+            prefix = "    " if emit_as_subckt else ""
+            line = f"{prefix}{sp_name} {node_str} {entry['model']}" + (f" {param_str}" if param_str else "")
+            lines.append(line.strip() if not emit_as_subckt else line)
+        if emit_as_subckt:
+            lines.append(f".ENDS {cname}")
+            lines.append("")
+
+    base["format"] = "spice"
+    base["netlist"] = "\n".join(lines).rstrip() + "\n"
+    return base
+
+
 def export_netlist(
     bridge,
     lib: str,
@@ -493,11 +572,19 @@ def export_netlist(
     view: str = "schematic",
     *,
     subckt: bool = True,
+    netlist_format: str = "spectre",
     out_path: Path | None = None,
     check_against: Path | None = None,
 ) -> dict:
     raw = call(bridge, "vhExportNetlistData", lib, cell, view)
-    result = format_spectre_netlist(raw, subckt=subckt)
+    fmt = (netlist_format or "spectre").lower()
+    if fmt in ("spice", "cdl"):
+        result = format_spice_netlist(raw, subckt=subckt)
+    elif fmt == "spectre":
+        result = format_spectre_netlist(raw, subckt=subckt)
+        result["format"] = "spectre"
+    else:
+        raise HarnessError("E_SIM", f"Unsupported netlist format: {netlist_format!r} (expected spectre or spice)")
     if out_path is not None:
         out_path.parent.mkdir(parents=True, exist_ok=True)
         out_path.write_text(result["netlist"], encoding="utf-8")

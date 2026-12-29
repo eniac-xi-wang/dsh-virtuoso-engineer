@@ -411,6 +411,7 @@ export function apply(ctx, config = {}) {
               cell: body.cell,
               view: body.view,
               inst: body.inst,
+              bbox: body.bbox,
             });
             return { ok: true, value: snap };
           }

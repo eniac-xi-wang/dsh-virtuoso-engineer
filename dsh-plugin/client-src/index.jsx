@@ -1790,9 +1790,9 @@ function ReviewCardViewport({ sessionId, store, card, defaultFocus, onFocused })
     return 'vh-badge vh-pill-info';
   };
 
-  const handleFocus = async (instName = '') => {
+  const handleFocus = async (instName = '', bbox = null, busyKey = '') => {
     if (!canFocus) return;
-    setFocusBusy(instName || '__view__');
+    setFocusBusy(busyKey || instName || '__view__');
     setFocusErr(null);
     try {
       await store.focusView(sessionId, {
@@ -1800,6 +1800,7 @@ function ReviewCardViewport({ sessionId, store, card, defaultFocus, onFocused })
         cell: focusCell,
         view: focusView,
         ...(instName ? { inst: instName } : {}),
+        ...(Array.isArray(bbox) && bbox.length === 4 ? { bbox } : {}),
       });
       onFocused?.();
     } catch (e) {
@@ -1881,11 +1882,17 @@ function ReviewCardViewport({ sessionId, store, card, defaultFocus, onFocused })
                     {rows.map((row, rIdx) => {
                       const cells = Array.isArray(row) ? row : row?.cells || [];
                       const rStatus = Array.isArray(row) ? '' : row?.status || '';
+                      const rowBbox =
+                        !Array.isArray(row) && Array.isArray(row?.focus_bbox) && row.focus_bbox.length === 4
+                          ? row.focus_bbox
+                          : null;
+                      const rowInst = !Array.isArray(row) && row?.focus_inst ? String(row.focus_inst) : '';
                       return (
                         <tr key={rIdx} data-status={rStatus}>
                           {cells.map((val, cIdx) => {
                             const text = String(val ?? '—');
                             const clickable = canFocus && focusCol === cIdx && text && text !== '—';
+                            const busyKey = `${tIdx}:${rIdx}:${cIdx}`;
                             return (
                               <td key={cIdx}>
                                 {clickable ? (
@@ -1893,9 +1900,16 @@ function ReviewCardViewport({ sessionId, store, card, defaultFocus, onFocused })
                                     type="button"
                                     className="vh-inst-link"
                                     disabled={Boolean(focusBusy)}
-                                    onClick={() => handleFocus(text)}
+                                    onClick={() =>
+                                      handleFocus(rowBbox ? rowInst : text, rowBbox, busyKey)
+                                    }
+                                    title={
+                                      rowBbox
+                                        ? `Zoom Virtuoso to [${rowBbox.map((v) => Number(v).toFixed(2)).join(', ')}] um`
+                                        : undefined
+                                    }
                                   >
-                                    {focusBusy === text ? `${text}...` : text}
+                                    {focusBusy === busyKey ? `${text}...` : text}
                                   </button>
                                 ) : (
                                   text

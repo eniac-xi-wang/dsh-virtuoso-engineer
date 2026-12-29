@@ -208,6 +208,11 @@ class JobQueue:
                     if out_card_raw
                     else None
                 )
+                proj_dir = params.get("_project_dir")
+                pex_raw = params.get("pex_netlist")
+                pex_path = self._resolve_input(pex_raw, project_dir=proj_dir) if pex_raw else None
+                tb_raw = params.get("testbench")
+                tb_path = self._resolve_input(tb_raw, project_dir=proj_dir) if tb_raw else None
                 return scorecard.build_scorecard(
                     self,
                     run_id=params["run_id"],
@@ -223,6 +228,14 @@ class JobQueue:
                     focus_cell=params.get("focus_cell"),
                     focus_view=params.get("focus_view"),
                     out_card=out_card,
+                    post_run=params.get("post_run"),
+                    post_ac_run=params.get("post_ac_run"),
+                    post_tran_run=params.get("post_tran_run"),
+                    pex_netlist=pex_path,
+                    testbench=tb_path,
+                    subckt=params.get("subckt"),
+                    state_dir=self.state,
+                    timeout=float(params.get("timeout", 180.0)),
                 )
             status = self.status(params["run_id"])
             if method == "sim.status":

@@ -1183,10 +1183,15 @@ export class VirtuosoHostService {
     return discoverSshHosts();
   }
 
-  async focusView(sessionId, { lib, cell, view, inst } = {}) {
+  async focusView(sessionId, { lib, cell, view, inst, bbox } = {}) {
     const state = this._session(sessionId);
     const args = ['--profile', state.profile, 'daemon', 'focus', lib, cell, view];
     if (inst) args.push('--inst', inst);
+    if (Array.isArray(bbox) && bbox.length === 4) {
+      args.push('--bbox', bbox.map((v) => String(v)).join(','));
+    } else if (typeof bbox === 'string' && bbox.trim()) {
+      args.push('--bbox', bbox.trim());
+    }
     const res = await this._runVh(args, { timeoutMs: 30000 });
     if (!res.reply.ok) {
       throw new Error(res.reply.error?.message || 'Focus view failed');

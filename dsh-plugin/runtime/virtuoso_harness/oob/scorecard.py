@@ -8,6 +8,7 @@ import json
 import math
 import re
 import secrets
+import shutil
 from pathlib import Path
 from time import monotonic, sleep
 
@@ -143,16 +144,23 @@ def extract_ac_metrics(run_dir: Path, signal: str, analysis: str | None = None, 
     phase_deg = wave_snap._to_phase_deg(vals)
     log_x = bool(x and x[0] > 0 and x[-1] / max(x[0], 1e-30) >= 20)
     bode = wave_snap._bode_metrics(x, mag_db, phase_deg, log_x=log_x)
+    f3db = bode.get("f_3db_hz") if bode.get("f_3db_hz") is not None else bode.get("f3db_hz")
+    pm = bode.get("phase_margin_deg") if bode.get("phase_margin_deg") is not None else bode.get("pm_deg")
+    gm = bode.get("gm_db")
+    if gm is None and phase_deg is not None:
+        f_180 = wave_snap._interp_crossing(x, phase_deg, -180.0, direction="falling", log_x=log_x)
+        if f_180 is not None:
+            gm = -wave_snap._interp_y(x, mag_db, f_180, log_x=log_x)
     return {
         "run_id": run_id,
         "analysis": file_name,
         "signal": signal,
         "av0_db": round(bode["dc_db"], 3) if bode.get("dc_db") is not None else None,
         "peak_db": round(bode["peak_db"], 3) if bode.get("peak_db") is not None else None,
-        "f3db_hz": bode.get("f3db_hz"),
+        "f3db_hz": f3db,
         "ugbw_hz": bode.get("ugbw_hz"),
-        "pm_deg": round(bode["pm_deg"], 2) if bode.get("pm_deg") is not None else None,
-        "gm_db": round(bode["gm_db"], 2) if bode.get("gm_db") is not None else None,
+        "pm_deg": round(pm, 2) if pm is not None else None,
+        "gm_db": round(gm, 2) if gm is not None else None,
     }
 
 
@@ -472,6 +480,248 @@ def _parse_run_spec(token: str) -> tuple[str, str, str | None]:
     return label, run_id, (analysis.strip() or None)
 
 
+def _is_spice_netlist(path: Path) -> bool:
+    low = path.name.lower()
+    if low.endswith((".spi", ".sp", ".cir", ".dspf", ".spf", ".cdl")) or ".pex.netlist" in low:
+        return True
+    try:
+        head = path.read_text(encoding="utf-8", errors="replace")[:2048]
+        if re.search(r"^\s*simulator\s+lang\s*=\s*spectre\b", head, re.I | re.M):
+            return False
+        if re.search(r"^\s*\.subckt\b", head, re.I | re.M):
+            return True
+    except OSError:
+        pass
+    return False
+
+
+def _count_parasitics(path: Path) -> dict:
+    r_cnt = c_cnt = 0
+    if path.is_file() and path.stat().st_size <= 32 * 1024 * 1024:
+        with path.open(errors="replace") as fh:
+            for line in fh:
+                s = line.lstrip()
+                if not s or s.startswith(("*", "//", ";")):
+                    continue
+                first = s[0].upper()
+                if first == "R":
+                    r_cnt += 1
+                elif first == "C":
+                    c_cnt += 1
+    return {
+        "netlist_path": str(path),
+        "format": path.suffix.lstrip(".") or "netlist",
+        "parasitic_r_count": r_cnt,
+        "parasitic_c_count": c_cnt,
+    }
+
+
+def generate_post_layout_testbench(base_text: str, *, pex_netlist: Path, subckt: str) -> str:
+    """Substitute DUT subckt definition or include in a Spectre testbench with a PEX netlist."""
+    spice_mode = _is_spice_netlist(pex_netlist)
+    if spice_mode:
+        include_block = (
+            f"// Post-layout PEX netlist substituted for subckt {subckt}\n"
+            f"simulator lang=spice\n"
+            f'.include "{pex_netlist}"\n'
+            f"simulator lang=spectre"
+        )
+    else:
+        include_block = (
+            f"// Post-layout PEX netlist substituted for subckt {subckt}\n"
+            f'include "{pex_netlist}"'
+        )
+
+    # 1. Replace inline `subckt <subckt> ... ends <subckt>` block if present
+    inline_pat = re.compile(
+        rf"^\s*subckt\s+{re.escape(subckt)}\b.*?^\s*ends(?:\s+{re.escape(subckt)})?\b[^\n]*$",
+        re.I | re.M | re.S,
+    )
+    if inline_pat.search(base_text):
+        return inline_pat.sub(lambda _: include_block, base_text, count=1)
+
+    # 2. Replace existing `include "...<subckt>..."` line if present
+    inc_pat = re.compile(
+        rf'^\s*include\s+["\']?[^\n"\']*\b{re.escape(subckt)}\b[^\n"\']*["\']?[^\n]*$',
+        re.I | re.M,
+    )
+    if inc_pat.search(base_text):
+        return inc_pat.sub(lambda _: include_block, base_text, count=1)
+
+    # 3. Otherwise inject right after `simulator lang=spectre` (or at top)
+    lines = base_text.splitlines()
+    for idx, line in enumerate(lines):
+        if re.match(r"^\s*simulator\s+lang\s*=\s*spectre\b", line, re.I):
+            lines.insert(idx + 1, include_block)
+            return "\n".join(lines) + "\n"
+    return include_block + "\n" + base_text
+
+
+def compare_pre_post(
+    pre: dict,
+    post: dict,
+    *,
+    pex_info: dict | None = None,
+    title: str | None = None,
+    focus_lib: str | None = None,
+    focus_cell: str | None = None,
+    focus_view: str | None = None,
+) -> dict:
+    """Compute Pre-Layout vs. Post-Layout (PEX) metric deltas, regressions, and Review Card."""
+    pre_m = pre.get("metrics") or {}
+    post_m = post.get("metrics") or {}
+    post_specs_by_metric = {s["metric"]: s for s in (post.get("specs") or [])}
+    pre_specs_by_metric = {s["metric"]: s for s in (pre.get("specs") or [])}
+
+    ordered_keys = [
+        "av0_db",
+        "ugbw_hz",
+        "pm_deg",
+        "gm_db",
+        "f3db_hz",
+        "idd_a",
+        "min_headroom_v",
+        "sr_pos_v_us",
+        "sr_neg_v_us",
+        "overshoot_pct",
+        "settling_1pct_s",
+        "all_sat",
+    ]
+    all_keys = [k for k in ordered_keys if k in pre_m or k in post_m]
+    for k in sorted(set(pre_m) | set(post_m)):
+        if k not in all_keys:
+            all_keys.append(k)
+
+    deltas = []
+    regressions = []
+    for k in all_keys:
+        unit = _METRIC_UNITS.get(k, "")
+        v_pre = pre_m.get(k)
+        v_post = post_m.get(k)
+        ps = post_specs_by_metric.get(k)
+        prs = pre_specs_by_metric.get(k)
+        target_str = ps["target"] if ps else "—"
+        post_status = ps["status"] if ps else ("fail" if k == "all_sat" and v_post is False else "info")
+        if prs and ps and prs["status"] == "pass" and ps["status"] in ("fail", "warn"):
+            regressions.append(f"{k}: Pre PASS ({_fmt_eng(v_pre, unit)}) -> Post {ps['status'].upper()} ({_fmt_eng(v_post, unit)})")
+
+        if isinstance(v_pre, bool) or isinstance(v_post, bool):
+            delta_val = None
+            delta_fmt = "UNCHANGED" if v_pre == v_post else f"{_fmt_eng(v_pre)} -> {_fmt_eng(v_post)}"
+            rel_pct = None
+        elif isinstance(v_pre, (int, float)) and isinstance(v_post, (int, float)):
+            delta_val = float(v_post) - float(v_pre)
+            sign = "+" if delta_val >= 0 else "-"
+            rel_pct = (delta_val / abs(float(v_pre)) * 100.0) if abs(float(v_pre)) > 1e-18 else None
+            if unit in ("dB", "deg", "%"):
+                delta_fmt = f"{sign}{abs(delta_val):.2f} {unit}".strip()
+            else:
+                delta_fmt = f"{sign}{_fmt_eng(abs(delta_val), unit)}"
+            if rel_pct is not None and unit not in ("dB", "deg", "%"):
+                delta_fmt += f" ({rel_pct:+.1f}%)"
+        else:
+            delta_val = None
+            delta_fmt = "—"
+            rel_pct = None
+
+        deltas.append(
+            {
+                "metric": k,
+                "pre": v_pre,
+                "post": v_post,
+                "pre_fmt": _fmt_eng(v_pre, unit),
+                "post_fmt": _fmt_eng(v_post, unit),
+                "delta": delta_val,
+                "delta_fmt": delta_fmt,
+                "rel_pct": round(rel_pct, 2) if rel_pct is not None else None,
+                "target": target_str,
+                "status": post_status,
+            }
+        )
+
+    overall = post.get("overall_status", "info")
+    if regressions and overall == "pass":
+        overall = "warn"
+
+    # Build side-by-side Pre vs Post Review Card
+    card_specs = []
+    if pex_info:
+        card_specs.append(
+            {
+                "name": "Parasitic R / C",
+                "target": Path(pex_info["netlist_path"]).name if pex_info.get("netlist_path") else "PEX",
+                "measured": f"{pex_info.get('parasitic_r_count', 0)} R / {pex_info.get('parasitic_c_count', 0)} C",
+                "margin": pex_info.get("format") or "",
+                "status": "info",
+            }
+        )
+    for row in deltas[:6]:
+        card_specs.append(
+            {
+                "name": row["metric"],
+                "target": row["target"],
+                "measured": row["post_fmt"],
+                "margin": f"Δ {row['delta_fmt']}",
+                "status": row["status"],
+            }
+        )
+
+    tables = [
+        {
+            "title": "Pre-Layout vs. Post-Layout (PEX) Performance Comparison",
+            "columns": ["Metric", "Pre-Layout", "Post-Layout (PEX)", "Delta (Post - Pre)", "Target", "Post Status"],
+            "rows": [
+                {
+                    "cells": [
+                        d["metric"],
+                        d["pre_fmt"],
+                        d["post_fmt"],
+                        d["delta_fmt"],
+                        d["target"],
+                        d["status"].upper(),
+                    ],
+                    "status": d["status"],
+                }
+                for d in deltas
+            ],
+        }
+    ]
+    # Append Post-Layout OP table if available
+    post_card = post.get("card") or {}
+    for tbl in post_card.get("tables") or []:
+        tables.append(tbl)
+
+    notes = list(regressions) + list(post.get("warnings") or [])
+    summary_parts = [f"Pre {pre.get('run_id', '')} -> Post {post.get('run_id', '')}"]
+    for d in deltas:
+        if d["metric"] in ("av0_db", "ugbw_hz", "pm_deg") and d["delta_fmt"] != "—":
+            summary_parts.append(f"{d['metric']}: {d['pre_fmt']} -> {d['post_fmt']} ({d['delta_fmt']})")
+
+    card = {
+        "title": title or "Pre-Layout vs. Post-Layout (PEX) Scorecard",
+        "subtitle": f"Pre: {pre.get('run_id', '')} · Post: {post.get('run_id', '')}",
+        "status": overall,
+        "summary": "  |  ".join(summary_parts),
+        "specs": card_specs,
+        "tables": tables,
+        "notes": notes,
+        **({"focus_lib": focus_lib} if focus_lib else {}),
+        **({"focus_cell": focus_cell} if focus_cell else {}),
+        **({"focus_view": focus_view} if focus_view else {}),
+    }
+    return {
+        "overall_status": overall,
+        "pre_run_id": pre.get("run_id"),
+        "post_run_id": post.get("run_id"),
+        "pex": pex_info,
+        "deltas": deltas,
+        "regressions": regressions,
+        "pre": pre,
+        "post": post,
+        "card": card,
+    }
+
+
 def build_scorecard(
     jobs,
     *,
@@ -488,8 +738,16 @@ def build_scorecard(
     focus_cell: str | None = None,
     focus_view: str | None = None,
     out_card: Path | None = None,
+    post_run: str | None = None,
+    post_ac_run: str | None = None,
+    post_tran_run: str | None = None,
+    pex_netlist: Path | None = None,
+    testbench: Path | None = None,
+    subckt: str | None = None,
+    state_dir: Path | None = None,
+    timeout: float = 180.0,
 ) -> dict:
-    """Compute a unified Spec Scorecard + multi-endpoint OP audit across completed runs."""
+    """Compute a unified Spec Scorecard + multi-endpoint OP audit (and optional Pre/Post PEX comparison)."""
     def _run_dir(rid: str) -> Path:
         st = jobs.status(rid)
         if st["state"] != "succeeded":
@@ -619,9 +877,92 @@ def build_scorecard(
         focus_view=focus_view,
     )
     scorecard["card"] = card
+
+    # Optional Pre-Layout vs. Post-Layout (PEX) comparison workflow
+    resolved_post_run = post_run
+    pex_info = None
+    if pex_netlist is not None:
+        if not pex_netlist.is_file():
+            raise HarnessError("E_SIM", f"PEX netlist not found: {pex_netlist}")
+        pex_info = _count_parasitics(pex_netlist)
+        if not resolved_post_run:
+            if testbench is None or not testbench.is_file():
+                raise HarnessError("E_SIM", "Using --pex-netlist without --post-run requires --testbench <file>")
+            if not subckt:
+                raise HarnessError("E_SIM", "Using --pex-netlist without --post-run requires --subckt <name>")
+            tb_text = testbench.read_text(encoding="utf-8", errors="replace")
+            pex_dir = (state_dir or jobs.root) / "pex_runs" / f"pex_{secrets.token_hex(4)}"
+            pex_dir.mkdir(parents=True, exist_ok=True)
+            # Stage PEX netlist (and sibling .pxi/.pex* files) inside pex_dir so sandboxed Spectre
+            # runners that bind-mount only VH_INPUT_DIR can always resolve all parasitic includes.
+            staged_pex = pex_dir / pex_netlist.name
+            shutil.copy2(pex_netlist, staged_pex)
+            for sib in pex_netlist.parent.iterdir():
+                if sib.is_file() and sib != pex_netlist and (
+                    sib.name.startswith(pex_netlist.name)
+                    or sib.suffix.lower() in (".pxi", ".spi", ".scs", ".inc", ".cdl", ".dspf", ".spf")
+                ):
+                    dst_sib = pex_dir / sib.name
+                    if not dst_sib.exists():
+                        try:
+                            shutil.copy2(sib, dst_sib)
+                        except OSError:
+                            pass
+            post_tb_text = generate_post_layout_testbench(tb_text, pex_netlist=staged_pex, subckt=subckt)
+            post_tb_file = pex_dir / f"post_{testbench.name}"
+            post_tb_file.write_text(post_tb_text, encoding="utf-8")
+            submitted = jobs.submit(str(post_tb_file), detach=True, args=(), engine="spectre")
+            resolved_post_run = submitted["run_id"]
+            deadline = monotonic() + max(10.0, float(timeout))
+            st = jobs.status(resolved_post_run)
+            while st["state"] in ("queued", "running") and monotonic() < deadline:
+                sleep(0.3)
+                st = jobs.status(resolved_post_run)
+            if st["state"] != "succeeded":
+                raise HarnessError(
+                    "E_SIM",
+                    f"Post-layout PEX simulation {resolved_post_run} {st['state']}: "
+                    f"{st.get('diagnostic') or st.get('error') or ''}",
+                )
+
+    if resolved_post_run:
+        post_sc = build_scorecard(
+            jobs,
+            run_id=resolved_post_run,
+            ac_run=post_ac_run or resolved_post_run,
+            ac_signal=ac_signal,
+            tran_run=post_tran_run or resolved_post_run,
+            tran_signal=tran_signal,
+            spec=spec_dict,
+            vds_margin=vds_margin,
+            title=f"Post-Layout PEX Scorecard ({resolved_post_run})",
+            focus_lib=focus_lib,
+            focus_cell=focus_cell,
+            focus_view=focus_view,
+        )
+        cmp_res = compare_pre_post(
+            scorecard,
+            post_sc,
+            pex_info=pex_info,
+            title=title or "Pre-Layout vs. Post-Layout (PEX) Scorecard",
+            focus_lib=focus_lib,
+            focus_cell=focus_cell,
+            focus_view=focus_view,
+        )
+        scorecard["comparison"] = {
+            "pre_run_id": cmp_res["pre_run_id"],
+            "post_run_id": cmp_res["post_run_id"],
+            "overall_status": cmp_res["overall_status"],
+            "pex": pex_info,
+            "deltas": cmp_res["deltas"],
+            "regressions": cmp_res["regressions"],
+        }
+        scorecard["overall_status"] = cmp_res["overall_status"]
+        scorecard["card"] = cmp_res["card"]
+
     if out_card is not None:
         out_card.parent.mkdir(parents=True, exist_ok=True)
-        out_card.write_text(json.dumps(card, ensure_ascii=False, indent=2), encoding="utf-8")
+        out_card.write_text(json.dumps(scorecard["card"], ensure_ascii=False, indent=2), encoding="utf-8")
         scorecard["card_path"] = str(out_card)
     return scorecard
 

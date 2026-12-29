@@ -25,6 +25,8 @@ def _literal(value):
         return "list(" + " ".join(map(_literal, value)) + ")"
     if isinstance(value, bool):
         return "t" if value else "nil"
+    if isinstance(value, (int, float)):
+        return repr(value)
     return "nil" if value is None else q(value)
 
 

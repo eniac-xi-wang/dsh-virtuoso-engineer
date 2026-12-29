@@ -82,6 +82,7 @@ def register(commands, options):
     for name in ("lib", "cell", "view"):
         focus.add_argument(name)
     focus.add_argument("--inst", help="Instance name to highlight")
+    focus.add_argument("--bbox", metavar="X1,Y1,X2,Y2", help="Optional micron bounding box to zoom into")
     jobs = command(daemon, "jobs", "daemon.jobs", help="List recent simulation jobs")
     jobs.add_argument("--limit", type=int, default=30)
     jobs.add_argument("--project", help="Filter jobs to a specific named project workspace")
@@ -249,7 +250,13 @@ def register(commands, options):
         default=True,
         help="Emit top cell as flat top-level instances instead of a subckt wrapper",
     )
-    netlist.add_argument("--out", metavar="FILE", help="Write exported Spectre netlist on daemon host")
+    netlist.add_argument(
+        "--format",
+        choices=("spectre", "spice"),
+        default="spectre",
+        help="Output netlist syntax: spectre (default) or spice (CDL/.SUBCKT for LVS/PEX)",
+    )
+    netlist.add_argument("--out", metavar="FILE", help="Write exported netlist on daemon host")
     netlist.add_argument(
         "--check-against",
         dest="check_against",
@@ -330,6 +337,69 @@ def register(commands, options):
         dest="out_card",
         metavar="FILE",
         help="Optional path to save Live Stage Review Card JSON (e.g. .vh_cache/scorecard.card.json)",
+    )
+    scorecard.add_argument(
+        "--post-run",
+        dest="post_run",
+        help="Completed post-layout (PEX) run_id for side-by-side Pre vs. Post comparison",
+    )
+    scorecard.add_argument("--post-ac-run", dest="post_ac_run", help="Optional post-layout AC run_id[:analysis]")
+    scorecard.add_argument("--post-tran-run", dest="post_tran_run", help="Optional post-layout transient run_id[:analysis]")
+    scorecard.add_argument(
+        "--pex-netlist",
+        dest="pex_netlist",
+        metavar="FILE",
+        help="PEX parasitic netlist file (counts R/C and, with --testbench/--subckt, auto-runs post-layout Spectre)",
+    )
+    scorecard.add_argument(
+        "--testbench",
+        metavar="FILE",
+        help="Base Spectre testbench to substitute --subckt with --pex-netlist and run post-layout simulation",
+    )
+    scorecard.add_argument("--subckt", help="DUT subckt name to substitute with --pex-netlist")
+    scorecard.add_argument("--timeout", type=float, default=180.0, metavar="SEC")
+
+    verify = command(
+        sim,
+        "verify",
+        "sim.verify",
+        help="Unified DRC/LVS/PEX pipeline: OA export, foundry runsets (Calibre/Assura/PVS), or OA Techfile+KLayout pre-signoff with OA back-annotation",
+    )
+    verify.add_argument("lib")
+    verify.add_argument("cell")
+    verify.add_argument("view", nargs="?", default="layout")
+    verify.add_argument("--mode", choices=("drc", "lvs", "pex"), default="drc")
+    verify.add_argument(
+        "--engine",
+        choices=("auto", "calibre", "assura", "pvs", "pegasus", "klayout", "precheck"),
+        default="auto",
+        help="auto uses configured foundry engine when --deck is given, else OA Techfile+KLayout precheck",
+    )
+    verify.add_argument("--deck", metavar="FILE", help="Foundry DRC/LVS/PEX rule deck path on daemon host")
+    verify.add_argument("--schem-view", dest="schem_view", default="schematic", help="OA schematic view for LVS/PEX")
+    verify.add_argument(
+        "--define",
+        action="append",
+        metavar="KEY[=VAL]",
+        help="Optional #DEFINE switch for Calibre runsets (repeatable)",
+    )
+    verify.add_argument("--layers", help="Optional comma-separated OA layer names to check in precheck DRC")
+    verify.add_argument("--xcell", metavar="FILE", help="Optional Calibre PEX xcell map file")
+    verify.add_argument(
+        "--generate-only",
+        dest="generate_only",
+        action="store_true",
+        help="Export GDS/netlist and generate foundry runset package without executing binary",
+    )
+    verify.add_argument(
+        "--no-wait", dest="wait", action="store_false", default=True, help="Return run_id immediately for foundry jobs"
+    )
+    verify.add_argument("--timeout", type=float, default=300.0, metavar="SEC")
+    verify.add_argument(
+        "--out-card",
+        dest="out_card",
+        metavar="FILE",
+        help="Optional path on daemon host to save Live Stage Verification Review Card JSON",
     )
 
     sweep = command(
