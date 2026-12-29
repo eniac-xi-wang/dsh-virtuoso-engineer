@@ -642,14 +642,17 @@ procedure(vhAssertClosed(lib cell view)
 
 procedure(vhCounter(lib cell view)
   let((open cv)
-    open = car(setof(c dbGetOpenCellViews()
-      c~>libName == lib && c~>cellName == cell && c~>viewName == view))
-    if(open && open~>mode == "r" && !dbIsCellViewModified(open) then
-      dbGetCellViewCounter(open)
+    if(!ddGetObj(lib cell view) then
+      nil
     else
-      vhAssertClosed(lib cell view)
-      cv = vhOpenRead(lib cell view)
-      unwindProtect(dbGetCellViewCounter(cv) dbClose(cv)))
+      open = car(setof(c dbGetOpenCellViews()
+        c~>libName == lib && c~>cellName == cell && c~>viewName == view))
+      if(open && open~>mode == "r" && !dbIsCellViewModified(open) then
+        dbGetCellViewCounter(open)
+      else
+        vhAssertClosed(lib cell view)
+        cv = vhOpenRead(lib cell view)
+        unwindProtect(dbGetCellViewCounter(cv) dbClose(cv))))
   )
 )
 

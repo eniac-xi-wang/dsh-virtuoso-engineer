@@ -27,6 +27,9 @@ from .sandbox import Sandbox
 logger = logging.getLogger(__name__)
 
 _AGENT_WRITE_METHODS = {
+    "ws.new",
+    "ws.use",
+    "ws.delete-project",
     "ws.fork",
     "ws.snapshot",
     "ws.restore",
@@ -301,6 +304,12 @@ class Daemon:
             "idle_timeout": self.idle_timeout,
             "journal": str(self.state / "journal.jsonl"),
             "record": str(self.recorder.path) if self.recorder else None,
+            "project": self.sandbox.active_project,
+            "project_dir": (
+                str(self.sandbox.active_project_dir) if self.sandbox.active_project_dir else None
+            ),
+            "source_lib": self.sandbox.active.get("source"),
+            "projects": self.sandbox.list_projects()["projects"],
             "workspace": self.sandbox.name,
             "snapshot_count": len(self.sandbox.active.get("snapshots") or []),
             "active_snapshot": self.sandbox.active.get("active_snapshot"),
@@ -529,7 +538,11 @@ class Daemon:
         if method == "daemon.display":
             return self._handle_display(params)
         if method == "daemon.jobs":
-            return {"jobs": self.jobs.list_jobs(params.get("limit", 30))}
+            return {
+                "jobs": self.jobs.list_jobs(
+                    params.get("limit", 30), project=params.get("project")
+                )
+            }
         if method == "daemon.events":
             since = int(params.get("since", 0))
             limit = max(1, min(int(params.get("limit", 50)), 200))
@@ -548,7 +561,14 @@ class Daemon:
         if method == "api.search":
             return search(**params, bridge=self.bridge)
         if method in self.jobs.methods:
-            result = self.jobs.dispatch(method, params)
+            dispatch_params = params
+            if method in ("sim.run", "sim.sweep"):
+                dispatch_params = {
+                    **params,
+                    "_project": self.sandbox.active_project,
+                    "_project_dir": self.sandbox.active_project_dir,
+                }
+            result = self.jobs.dispatch(method, dispatch_params)
             if method == "sim.run":
                 self._emit(
                     "sim.run",
@@ -597,6 +617,10 @@ class Daemon:
             )
 
         workspace = method in {
+            "ws.projects",
+            "ws.new",
+            "ws.use",
+            "ws.delete-project",
             "ws.fork",
             "ws.diff",
             "ws.snapshot",
@@ -629,12 +653,44 @@ class Daemon:
             raise HarnessError("E_CONN", f"Unknown method: {method}")
         if method == "eval" and params.get("timeout", 30) <= 0:
             raise HarnessError("E_SKILL", "Expected a positive timeout")
-        if not self.bridge and method not in {"ws.rollback", "ws.snapshots", "ws.branches"}:
+        if not self.bridge and method not in {
+            "ws.rollback",
+            "ws.snapshots",
+            "ws.branches",
+            "ws.projects",
+            "ws.use",
+            "ws.delete-project",
+        }:
             self._start()
         try:
             if workspace:
                 result = self.sandbox.run(self.bridge, method, params, groups)
-                if method == "ws.fork":
+                if method in ("ws.new", "ws.use", "ws.delete-project"):
+                    self.focus = None
+                    summary = (
+                        f"Created project {result['project']} ({result.get('source')})"
+                        if method == "ws.new"
+                        else f"Switched project to {result['project']}"
+                        if method == "ws.use"
+                        else f"Removed project {result['deleted']}"
+                    )
+                    self._emit(
+                        f"project.{method.split('.')[1]}",
+                        summary,
+                        project=self.sandbox.active_project,
+                        workspace=self.sandbox.name,
+                        result=result,
+                    )
+                    if (
+                        method in ("ws.new", "ws.use")
+                        and self.display_mode == "gui"
+                        and self.auto_follow
+                        and self.bridge
+                    ):
+                        lib, cell, view = self._scratch_default_view()
+                        if lib and cell and view:
+                            self._focus_view(lib, cell, view)
+                elif method == "ws.fork":
                     self._emit(
                         "fork",
                         f"Forked {result['source']} -> {result['workspace']} ({result['views']} views)",

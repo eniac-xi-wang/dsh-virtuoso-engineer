@@ -84,6 +84,7 @@ def register(commands, options):
     focus.add_argument("--inst", help="Instance name to highlight")
     jobs = command(daemon, "jobs", "daemon.jobs", help="List recent simulation jobs")
     jobs.add_argument("--limit", type=int, default=30)
+    jobs.add_argument("--project", help="Filter jobs to a specific named project workspace")
     events = command(daemon, "events", "daemon.events", help="List recent Live Stage events")
     events.add_argument("--since", type=int, default=0)
     events.add_argument("--limit", type=int, default=50)
@@ -94,10 +95,51 @@ def register(commands, options):
         help="Run read-only preflight checks on the daemon host without checking out licenses",
     )
 
-    ws = group("ws", "Fork, checkpoint, restore, compare, roll back or commit a Scratch library")
+    ws = group(
+        "ws",
+        "Manage isolated project workspaces, Scratch forks, branches, checkpoints, diffs and commits",
+    )
+    command(
+        ws, "projects", "ws.projects", help="List all named project workspaces in this Cadence environment"
+    )
+    ws_new = command(
+        ws,
+        "new",
+        "ws.new",
+        help="Create a new isolated project workspace (dedicated OA library, Scratch, and projects/<name>/ dir)",
+    )
+    ws_new.add_argument("name", help="Project workspace name (e.g. ota_65n, bandgap_v1)")
+    ws_new.add_argument("--lib", help="Optional Cadence OA library name (defaults to sanitized project name)")
+    ws_new.add_argument("--tech", help="Technology / PDK library to bind (e.g. tsmcN65)")
+    ws_new.add_argument("--cell", help="Optional specific cell to fork if reusing an existing library")
+    ws_new.add_argument("--seed-cell", dest="seed_cell", help="Optional initial seed cell name")
+    ws_new.add_argument(
+        "--no-fork", dest="no_fork", action="store_true", help="Create library and project folder without forking Scratch yet"
+    )
+    ws_use = command(
+        ws,
+        "use",
+        "ws.use",
+        help="Hot-switch active project workspace without restarting Virtuoso or releasing License",
+    )
+    ws_use.add_argument("name", help="Target project workspace name")
+    ws_del_proj = command(
+        ws,
+        "delete-project",
+        "ws.delete-project",
+        help="Unregister a project workspace (keeps formal OA library on disk)",
+    )
+    ws_del_proj.add_argument("name", help="Project workspace name to unregister")
+    ws_del_proj.add_argument(
+        "--discard-scratch",
+        dest="discard_scratch",
+        action="store_true",
+        help="Discard any active Scratch draft belonging to this project",
+    )
     fork = command(ws, "fork", "ws.fork")
     fork.add_argument("lib")
     fork.add_argument("--cell")
+    fork.add_argument("--project", help="Optional named project workspace to fork into (isolates from other projects)")
     fork.add_argument(
         "--create-lib",
         action="store_true",

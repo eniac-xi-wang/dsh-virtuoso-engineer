@@ -314,6 +314,31 @@ export function apply(ctx, config = {}) {
             const data = await service.listCells(sessionId, body.lib);
             return { ok: true, value: data };
           }
+          if (endpoint === 'wsProjects') {
+            const data = await service.wsProjects(sessionId);
+            return { ok: true, value: data };
+          }
+          if (endpoint === 'wsNewProject') {
+            const data = await service.wsNewProject(sessionId, {
+              name: body.name,
+              lib: body.lib,
+              tech: body.tech,
+              cell: body.cell,
+              seedCell: body.seedCell,
+              noFork: Boolean(body.noFork),
+            });
+            return { ok: true, value: data };
+          }
+          if (endpoint === 'wsUseProject') {
+            const data = await service.wsUseProject(sessionId, body.name);
+            return { ok: true, value: data };
+          }
+          if (endpoint === 'wsDeleteProject') {
+            const data = await service.wsDeleteProject(sessionId, body.name, {
+              discardScratch: Boolean(body.discardScratch),
+            });
+            return { ok: true, value: data };
+          }
           if (endpoint === 'wsDiff') {
             const data = await service.wsDiff(sessionId, {
               cell: body.cell,

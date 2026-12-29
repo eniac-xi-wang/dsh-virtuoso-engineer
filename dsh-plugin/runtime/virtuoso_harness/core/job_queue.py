@@ -80,8 +80,18 @@ class JobQueue:
     def __init__(self, work_dir, state, runtime):
         self.work_dir, self.state, self.root, self.runtime = work_dir, state, state / "runs", runtime
 
-    def submit(self, input, detach=True, args=(), engine="auto"):
-        source = (self.work_dir / Path(input).expanduser()).resolve()
+    def _resolve_input(self, input_path, project_dir: Path | None = None) -> Path:
+        raw = Path(input_path).expanduser()
+        if raw.is_absolute():
+            return raw.resolve()
+        if project_dir is not None:
+            cand = (project_dir / raw).resolve()
+            if cand.is_file():
+                return cand
+        return (self.work_dir / raw).resolve()
+
+    def submit(self, input, detach=True, args=(), engine="auto", project=None, project_dir=None):
+        source = self._resolve_input(input, project_dir=project_dir)
         if not source.is_file():
             raise HarnessError("E_SIM", f"Simulation input not found: {source}")
         slots = int(os.getenv("VH_SIM_SLOTS", "1"))
@@ -95,6 +105,7 @@ class JobQueue:
             run_id=run_id,
             engine=resolved_engine,
             input_name=source.name,
+            project=project,
             submitted_at=time(),
             log=str(directory / "run.log"),
         )
@@ -136,7 +147,7 @@ class JobQueue:
                     status["diagnostic"] = sim_runner.diagnostics(log)[1]
             return status
 
-    def list_jobs(self, limit: int = 30) -> list[dict]:
+    def list_jobs(self, limit: int = 30, *, project: str | None = None) -> list[dict]:
         if not self.root.is_dir():
             return []
         capped = max(1, min(int(limit), 100))
@@ -147,7 +158,10 @@ class JobQueue:
             if not (entry / "status.json").is_file():
                 continue
             try:
-                rows.append(self.status(entry.name))
+                st = self.status(entry.name)
+                if project and st.get("project") and st.get("project") != project:
+                    continue
+                rows.append(st)
             except (HarnessError, OSError, ValueError):
                 continue
         rows.sort(key=lambda item: item.get("submitted_at") or 0, reverse=True)
@@ -156,15 +170,24 @@ class JobQueue:
     def dispatch(self, method, params):
         try:
             if method == "sim.run":
-                return self.submit(**params)
+                return self.submit(
+                    params["input"],
+                    detach=params.get("detach", True),
+                    args=params.get("args", ()),
+                    engine=params.get("engine", "auto"),
+                    project=params.get("_project"),
+                    project_dir=params.get("_project_dir"),
+                )
             if method == "sim.sweep":
                 from ..oob import scorecard
 
+                base_dir = params.get("_project_dir") or self.work_dir
+                in_path = self._resolve_input(params["input"], project_dir=params.get("_project_dir"))
                 return scorecard.run_sweep(
                     self,
-                    self.work_dir,
+                    base_dir,
                     self.state,
-                    input_file=params["input"],
+                    input_file=str(in_path),
                     param_specs=params.get("param"),
                     corners=params.get("corners"),
                     temps=params.get("temps"),

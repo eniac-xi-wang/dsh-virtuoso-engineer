@@ -10,7 +10,12 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import RFB from '@novnc/novnc';
 import { InteractiveWaveViewport } from './wave-viewer.jsx';
-import { DoctorOverlay, DraftManagerOverlay, LibraryBrowserOverlay } from './drawers.jsx';
+import {
+  DoctorOverlay,
+  DraftManagerOverlay,
+  LibraryBrowserOverlay,
+  NewProjectOverlay,
+} from './drawers.jsx';
 import {
   detectLang,
   formatJobTitle,
@@ -340,6 +345,35 @@ function createVirtuosoClientStore(ctx) {
 
     async listCells(sessionId, lib) {
       return rpc('listCells', { sessionId: String(sessionId || 'default'), lib });
+    },
+
+    async wsProjects(sessionId) {
+      return rpc('wsProjects', { sessionId: String(sessionId || 'default') });
+    },
+
+    async wsNewProject(sessionId, opts) {
+      const entry = getEntry(sessionId);
+      const res = await rpc('wsNewProject', { sessionId: entry.sessionId, ...(opts || {}) });
+      if (res?.state) publish(entry, res.state);
+      return res;
+    },
+
+    async wsUseProject(sessionId, name) {
+      const entry = getEntry(sessionId);
+      const res = await rpc('wsUseProject', { sessionId: entry.sessionId, name });
+      if (res?.state) publish(entry, res.state);
+      return res;
+    },
+
+    async wsDeleteProject(sessionId, name, opts) {
+      const entry = getEntry(sessionId);
+      const res = await rpc('wsDeleteProject', {
+        sessionId: entry.sessionId,
+        name,
+        ...(opts || {}),
+      });
+      if (res?.state) publish(entry, res.state);
+      return res;
     },
 
     async wsDiff(sessionId, opts) {
@@ -1094,6 +1128,119 @@ function EnvironmentMenu({
   );
 }
 
+/** Isolated Multi-Project Workspace Switcher inside the active Cadence Environment */
+function ProjectMenu({ sessionId, store, status, busy, onOpenNewProject, onSwitched }) {
+  const { lang, t } = useMemo(() => getTranslator(), []);
+  const [open, setOpen] = useState(false);
+  const [menuBusy, setMenuBusy] = useState(false);
+  const [menuErr, setMenuErr] = useState(null);
+  const wrapRef = useRef(null);
+
+  useEffect(() => {
+    if (!open || typeof document === 'undefined') return undefined;
+    const onDocDown = (e) => {
+      if (wrapRef.current && !wrapRef.current.contains(e.target)) {
+        setOpen(false);
+        setMenuErr(null);
+      }
+    };
+    document.addEventListener('mousedown', onDocDown);
+    return () => document.removeEventListener('mousedown', onDocDown);
+  }, [open]);
+
+  const projects = Array.isArray(status?.projects) ? status.projects : [];
+  const activeProj = status?.project || null;
+
+  const handleUse = async (projName) => {
+    if (!projName || projName === activeProj) {
+      setOpen(false);
+      return;
+    }
+    setMenuBusy(true);
+    setMenuErr(null);
+    try {
+      await store.wsUseProject(sessionId, projName);
+      setOpen(false);
+      onSwitched?.(projName);
+    } catch (err) {
+      setMenuErr(translateError(err?.message || String(err), lang));
+    } finally {
+      setMenuBusy(false);
+    }
+  };
+
+  return (
+    <div ref={wrapRef} className="vh-env-menu">
+      <button
+        type="button"
+        className="vh-env-trigger"
+        disabled={busy || menuBusy}
+        aria-expanded={open}
+        aria-haspopup="menu"
+        title={status?.project_dir || t.projLabel}
+        onClick={() => {
+          setOpen((v) => !v);
+          setMenuErr(null);
+        }}
+      >
+        <span className="vh-hint" style={{ fontSize: 10.5 }}>{t.projLabel}:</span>
+        <span className="vh-env-trigger-label">{activeProj || t.projNone}</span>
+        <span className="vh-env-caret" aria-hidden="true">▾</span>
+      </button>
+
+      {open && (
+        <div className="vh-env-dropdown" role="menu">
+          <div className="vh-env-section-title">{t.projMenuHeader}</div>
+          {projects.length === 0 ? (
+            <div className="vh-hint" style={{ padding: '4px 10px 6px' }}>{t.projNone}</div>
+          ) : (
+            <div className="vh-env-list">
+              {projects.map((proj) => {
+                const active = proj.project === activeProj;
+                return (
+                  <button
+                    key={proj.project}
+                    type="button"
+                    role="menuitem"
+                    className={`vh-env-item ${active ? 'vh-env-item-active' : ''}`}
+                    disabled={menuBusy}
+                    title={`${proj.source || ''}${proj.tech_lib ? ` (${proj.tech_lib})` : ''}`}
+                    onClick={() => handleUse(proj.project)}
+                  >
+                    <span className="vh-env-check" aria-hidden="true">{active ? '✓' : ''}</span>
+                    <span className="vh-env-item-label">{proj.project}</span>
+                    {proj.tech_lib && <span className="vh-env-item-host">{proj.tech_lib}</span>}
+                    <span className="vh-env-item-host">
+                      {proj.has_scratch ? t.projDraftTag : t.projIdleTag}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          <div className="vh-env-divider" />
+
+          <button
+            type="button"
+            role="menuitem"
+            className="vh-env-item vh-env-item-primary"
+            disabled={menuBusy}
+            onClick={() => {
+              setOpen(false);
+              onOpenNewProject?.();
+            }}
+          >
+            <span>{t.projNewBtn}</span>
+          </button>
+
+          {menuErr && <div className="vh-error" style={{ margin: '6px 6px 2px' }}>{menuErr}</div>}
+        </div>
+      )}
+    </div>
+  );
+}
+
 /** 2-Step Confirmation Modal for Stopping Remote Virtuoso Daemon (Releasing License) */
 function StopDaemonConfirmModal({ sessionId, store, profileName, hostLabel, onClosed, onStopped }) {
   const { lang, t } = useMemo(() => getTranslator(), []);
@@ -1280,6 +1427,43 @@ function VirtuosoSessionSection({ sessionId, dismissOverlay, store, openLiveStag
       {running && (
         <>
           <div className="vh-row">
+            <span className="vh-label">{t.projLabel}</span>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 4, minWidth: 0, flex: 1, justifyContent: 'flex-end' }}>
+              {(status.projects || []).length > 0 ? (
+                <select
+                  className="vh-select"
+                  value={status.project || ''}
+                  disabled={busy}
+                  onChange={(e) => {
+                    if (e.target.value) {
+                      void store.wsUseProject(sessionId, e.target.value).catch((ex) => {
+                        setActionErr(translateError(ex?.message || String(ex), lang));
+                      });
+                    }
+                  }}
+                >
+                  {!status.project && <option value="" disabled>{t.projNone}</option>}
+                  {(status.projects || []).map((proj) => (
+                    <option key={proj.project} value={proj.project}>
+                      {proj.project}{proj.tech_lib ? ` (${proj.tech_lib})` : ''}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <span className="vh-value">{status.project || t.projNone}</span>
+              )}
+              <button
+                type="button"
+                className="vh-btn vh-btn-sm"
+                disabled={busy}
+                title={t.projModalTitle}
+                onClick={() => setActiveModal('new-project')}
+              >
+                +
+              </button>
+            </div>
+          </div>
+          <div className="vh-row">
             <span className="vh-label">{t.labelDraft}</span>
             <span className="vh-value" title={status.workspace || ''}>
               {status.workspace ? t.draftProtected : t.draftNone}
@@ -1405,6 +1589,17 @@ function VirtuosoSessionSection({ sessionId, dismissOverlay, store, openLiveStag
         <DraftManagerOverlay
           sessionId={sessionId}
           store={store}
+          projectName={status?.project || ''}
+          onClose={() => setActiveModal(null)}
+        />
+      )}
+      {activeModal === 'new-project' && (
+        <NewProjectOverlay
+          sessionId={sessionId}
+          store={store}
+          onCreated={() => {
+            onOpenLive?.();
+          }}
           onClose={() => setActiveModal(null)}
         />
       )}
@@ -2194,6 +2389,19 @@ function LiveStageCore({ sessionId, store, visible, variant = 'sidebar', bindRef
               setConnectEpoch((n) => n + 1);
             }}
           />
+          {running && (
+            <ProjectMenu
+              sessionId={sessionId}
+              store={store}
+              status={status}
+              busy={busy}
+              onOpenNewProject={() => setActiveModal('new-project')}
+              onSwitched={(projName) => {
+                setSelectedFrameId(null);
+                showQuickToast(t.projSwitchedToast(projName));
+              }}
+            />
+          )}
           {!showWelcomeHub && (
             <span
               className={`vh-badge ${
@@ -2529,6 +2737,18 @@ function LiveStageCore({ sessionId, store, visible, variant = 'sidebar', bindRef
         <DraftManagerOverlay
           sessionId={sessionId}
           store={store}
+          projectName={status?.project || ''}
+          onClose={() => setActiveModal(null)}
+        />
+      )}
+      {activeModal === 'new-project' && (
+        <NewProjectOverlay
+          sessionId={sessionId}
+          store={store}
+          onCreated={(proj) => {
+            setSelectedFrameId(null);
+            showQuickToast(t.projCreatedToast(proj?.project || ''));
+          }}
           onClose={() => setActiveModal(null)}
         />
       )}

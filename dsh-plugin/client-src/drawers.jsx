@@ -228,7 +228,7 @@ export function LibraryBrowserOverlay({ sessionId, store, onClose, onFocused }) 
   );
 }
 
-export function DraftManagerOverlay({ sessionId, store, onClose }) {
+export function DraftManagerOverlay({ sessionId, store, projectName = '', onClose }) {
   const { lang, t } = useMemo(() => getTranslator(), []);
   const [diff, setDiff] = useState(null);
   const [snapshots, setSnapshots] = useState([]);
@@ -462,8 +462,9 @@ export function DraftManagerOverlay({ sessionId, store, onClose }) {
     <div className="vh-modal-backdrop" onClick={onClose}>
       <div className="vh-modal vh-modal-wide" onClick={(e) => e.stopPropagation()}>
         <div className="vh-modal-head">
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
             <strong>{t.draftDiffTitle}</strong>
+            {projectName && <span className="vh-mini-tag vh-mini-pdk">{projectName}</span>}
             {activeBranch && <span className="vh-mini-tag">{activeBranch}</span>}
           </div>
           <button type="button" className="vh-btn vh-btn-sm" onClick={onClose}>
@@ -832,6 +833,130 @@ export function DraftManagerOverlay({ sessionId, store, onClose }) {
             {t.btnDraftDiscard}
           </button>
         </div>
+      </div>
+    </div>
+  );
+}
+
+export function NewProjectOverlay({ sessionId, store, onClose, onCreated }) {
+  const { lang, t } = useMemo(() => getTranslator(), []);
+  const [name, setName] = useState('');
+  const [lib, setLib] = useState('');
+  const [tech, setTech] = useState('');
+  const [pdkLibs, setPdkLibs] = useState([]);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState(null);
+
+  useEffect(() => {
+    let alive = true;
+    store
+      .listLibs(sessionId)
+      .then((res) => {
+        if (!alive) return;
+        const list = (res?.libs || []).filter((l) => l.category === 'pdk' || l.tech);
+        const uniq = Array.from(new Set(list.map((l) => l.tech || l.name).filter(Boolean)));
+        setPdkLibs(uniq);
+        if (uniq.length === 1) setTech(uniq[0]);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [sessionId, store]);
+
+  const handleSubmit = async (e) => {
+    e?.preventDefault?.();
+    const clean = name.trim();
+    if (!clean) return;
+    setBusy(true);
+    setErr(null);
+    try {
+      const res = await store.wsNewProject(sessionId, {
+        name: clean,
+        lib: lib.trim(),
+        tech: tech.trim(),
+      });
+      onCreated?.(res?.project || { project: clean });
+      onClose?.();
+    } catch (ex) {
+      setErr(translateError(ex?.message || String(ex), lang));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="vh-modal-backdrop" onClick={onClose}>
+      <div className="vh-modal" onClick={(e) => e.stopPropagation()}>
+        <div className="vh-modal-head">
+          <strong>{t.projModalTitle}</strong>
+          <button type="button" className="vh-btn vh-btn-sm" onClick={onClose}>
+            {t.btnClose}
+          </button>
+        </div>
+        <form onSubmit={handleSubmit}>
+          <div className="vh-modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <div className="vh-hint">{t.projModalHint}</div>
+            {err && <div className="vh-error">{err}</div>}
+            <label className="vh-field">
+              <span>{t.projNameLabel}</span>
+              <input
+                className="vh-input"
+                placeholder={t.projNamePlaceholder}
+                value={name}
+                disabled={busy}
+                autoFocus
+                onChange={(e) => setName(e.target.value)}
+              />
+            </label>
+            <label className="vh-field">
+              <span>{t.projTechLabel}</span>
+              {pdkLibs.length > 0 ? (
+                <select
+                  className="vh-select"
+                  value={tech}
+                  disabled={busy}
+                  onChange={(e) => setTech(e.target.value)}
+                >
+                  <option value="">{t.projTechAuto}</option>
+                  {pdkLibs.map((p) => (
+                    <option key={p} value={p}>{p}</option>
+                  ))}
+                </select>
+              ) : (
+                <input
+                  className="vh-input"
+                  placeholder="e.g. tsmcN65"
+                  value={tech}
+                  disabled={busy}
+                  onChange={(e) => setTech(e.target.value)}
+                />
+              )}
+            </label>
+            <label className="vh-field">
+              <span>{t.projLibLabel}</span>
+              <input
+                className="vh-input"
+                placeholder={t.projLibPlaceholder}
+                value={lib}
+                disabled={busy}
+                onChange={(e) => setLib(e.target.value)}
+              />
+            </label>
+          </div>
+          <div className="vh-modal-foot">
+            <button
+              type="submit"
+              className="vh-btn vh-btn-primary"
+              disabled={busy || !name.trim()}
+            >
+              {busy ? '...' : t.projCreateConfirm}
+            </button>
+            <button type="button" className="vh-btn" disabled={busy} onClick={onClose}>
+              {t.btnCancel}
+            </button>
+          </div>
+        </form>
       </div>
     </div>
   );

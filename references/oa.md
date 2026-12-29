@@ -18,11 +18,23 @@ vh inspect cdf LIB DEVICE --all
 - `cdf LIB CELL --inst INST` reads the instance CDF in the **parent schematic**. Without `--inst` it reads the named cell's CDF. Use `--all` for a missing field or hidden default. Parameters include `name`, `type`, `value`, `default`, `editable` and `display`.
 - `vh inspect netlist LIB CELL [VIEW] [--flat] [--out FILE] [--check-against FILE]` natively exports a runnable Spectre `.scs` subcircuit (or flat netlist) directly from the OA schematic hierarchy (using real `simInfo->spectre` `termOrder`, `propMapping`, and `model` parameters), returns a deterministic `oa_hash`, and with `--check-against` verifies 1-to-1 instance, model, terminal net, and SI-equivalent parameter parity against an existing Spectre testbench.
 
+## Multi-project named workspaces (isolated projects in one environment)
+
+One Cadence environment (one `cds.lib` / PDK / single Virtuoso license) supports **multiple isolated named project workspaces**. Each project gets its own formal OA library, its own isolated Scratch copy, its own branches/checkpoints, and its own remote file directory (`projects/<name>/{netlists,scripts,reports}`):
+
+```sh
+vh ws projects
+vh ws new ota_65n --tech tsmcN65             # creates OTA_65N lib + projects/ota_65n/ + isolated Scratch
+vh ws use dec38_65n                          # hot-switches Scratch via vhUseLib (no Virtuoso restart)
+vh ws fork EXISTING_LIB --project my_proj    # fork an existing library into a dedicated named project
+vh ws delete-project old_proj                # unregister project (keeps formal OA library on disk)
+```
+
 ## Edit in Scratch
 
-One persistent Scratch workspace can be active per project. If `meta.workspace` is already set, inspect `vh ws diff` before deciding whether that workspace belongs to this task. Preserve unrelated work.
+Always check `vh ws projects` and `vh daemon status` first. Never mix a brand-new unrelated circuit into another project's Scratch — create a dedicated project with `vh ws new <NAME> --tech <PDK>` (or switch to the right project via `vh ws use <NAME>`).
 
-1. Fork the smallest suitable scope with `vh ws fork LIB --cell CELL`. Omitting `--cell` copies the library's eligible OA views. Read `data.source`, `data.cell`, `data.tech_lib` and `data.workspace`. Copied instances retain their master references.
+1. Fork or create a project with `vh ws new NAME --tech PDK` or `vh ws fork LIB --cell CELL --project NAME`. Read `data.project`, `data.project_dir`, `data.source`, `data.tech_lib` and `data.workspace`. Copied instances retain their master references.
 2. Replace `SCRATCH` below with that exact workspace name. Choose the single edit or the inline JSON patch. Derive editable parameter names and units from the instance CDF. Numeric SI equivalence (`72.0u` == `72u`, `0.7u` == `700n`) is accepted automatically, and batch patches report ALL parameter mismatches in a single error.
 3. Check the saved result and review the diff before simulation or writeback.
 

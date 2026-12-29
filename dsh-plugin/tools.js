@@ -53,6 +53,10 @@ export function registerVirtuosoTools(ctx) {
             type: 'string',
             description: 'Optional target project work directory on `host` (used together with `host`).',
           },
+          project: {
+            type: 'string',
+            description: 'Optional named project workspace inside this environment to hot-switch to (`vh ws use`).',
+          },
         },
         required: ['profile'],
       },
@@ -100,7 +104,11 @@ export function registerVirtuosoTools(ctx) {
               workDir: args.work_dir || '',
               profile: args.profile,
             })
-          : await service.bindSession(sessionId, { profile: args.profile, cwd });
+          : await service.bindSession(sessionId, {
+              profile: args.profile,
+              cwd,
+              project: args.project,
+            });
         return {
           bound: true,
           profile: snap.profile,

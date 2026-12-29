@@ -842,7 +842,7 @@ export class VirtuosoHostService {
     return snap;
   }
 
-  async bindSession(sessionId, { profile, cwd } = {}) {
+  async bindSession(sessionId, { profile, cwd, project } = {}) {
     const state = this._session(sessionId);
     if (cwd) state.cwd = cwd;
     if (profile) {
@@ -850,6 +850,11 @@ export class VirtuosoHostService {
       state.lastEventSeq = 0;
     }
     state.detached = false;
+    if (project && String(project).trim()) {
+      await this._runVh(['--profile', state.profile, 'ws', 'use', String(project).trim()], {
+        timeoutMs: 30000,
+      });
+    }
     const snap = await this.refreshSession(sessionId, { includeProfiles: true });
     this._notify(state.sessionId);
     return snap;
@@ -971,6 +976,64 @@ export class VirtuosoHostService {
       throw new Error(res.reply.error?.message || `Failed to list cells in ${lib}`);
     }
     return { lib: String(lib), cells: res.reply.data.cells || [] };
+  }
+
+  async wsProjects(sessionId) {
+    const state = this._session(sessionId);
+    const res = await this._runVh(['--profile', state.profile, 'ws', 'projects'], { timeoutMs: 20000 });
+    if (!res.reply.ok) {
+      throw new Error(res.reply.error?.message || 'Failed to list project workspaces');
+    }
+    return res.reply.data;
+  }
+
+  async wsNewProject(sessionId, { name, lib = '', tech = '', cell = '', seedCell = '', noFork = false } = {}) {
+    const state = this._session(sessionId);
+    const clean = String(name || '').trim();
+    if (!clean) throw new Error('Project name is required');
+    const args = ['--profile', state.profile, 'ws', 'new', clean];
+    if (String(lib || '').trim()) args.push('--lib', String(lib).trim());
+    if (String(tech || '').trim()) args.push('--tech', String(tech).trim());
+    if (String(cell || '').trim()) args.push('--cell', String(cell).trim());
+    if (String(seedCell || '').trim()) args.push('--seed-cell', String(seedCell).trim());
+    if (noFork) args.push('--no-fork');
+    const res = await this._runVh(args, { timeoutMs: 60000 });
+    if (!res.reply.ok) {
+      throw new Error(res.reply.error?.message || `Failed to create project workspace ${clean}`);
+    }
+    const snap = await this.refreshSession(sessionId);
+    this._notify(state.sessionId);
+    return { project: res.reply.data, state: snap };
+  }
+
+  async wsUseProject(sessionId, name) {
+    const state = this._session(sessionId);
+    const clean = String(name || '').trim();
+    if (!clean) throw new Error('Project name is required');
+    const res = await this._runVh(['--profile', state.profile, 'ws', 'use', clean], {
+      timeoutMs: 45000,
+    });
+    if (!res.reply.ok) {
+      throw new Error(res.reply.error?.message || `Failed to switch to project ${clean}`);
+    }
+    const snap = await this.refreshSession(sessionId);
+    this._notify(state.sessionId);
+    return { project: res.reply.data, state: snap };
+  }
+
+  async wsDeleteProject(sessionId, name, { discardScratch = false } = {}) {
+    const state = this._session(sessionId);
+    const clean = String(name || '').trim();
+    if (!clean) throw new Error('Project name is required');
+    const args = ['--profile', state.profile, 'ws', 'delete-project', clean];
+    if (discardScratch) args.push('--discard-scratch');
+    const res = await this._runVh(args, { timeoutMs: 30000 });
+    if (!res.reply.ok) {
+      throw new Error(res.reply.error?.message || `Failed to remove project ${clean}`);
+    }
+    const snap = await this.refreshSession(sessionId);
+    this._notify(state.sessionId);
+    return { result: res.reply.data, state: snap };
   }
 
   async wsDiff(sessionId, { cell = '', cells = null, view = '', all = false } = {}) {
