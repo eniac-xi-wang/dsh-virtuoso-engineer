@@ -30,6 +30,8 @@ _AGENT_WRITE_METHODS = {
     "ws.fork",
     "ws.snapshot",
     "ws.restore",
+    "ws.branch",
+    "ws.switch",
     "ws.commit",
     "ws.rollback",
     "edit.set-param",
@@ -302,6 +304,8 @@ class Daemon:
             "workspace": self.sandbox.name,
             "snapshot_count": len(self.sandbox.active.get("snapshots") or []),
             "active_snapshot": self.sandbox.active.get("active_snapshot"),
+            "active_branch": self.sandbox.active.get("active_branch") if self.sandbox.name else None,
+            "branch_count": len(self.sandbox.active.get("branches") or []) if self.sandbox.name else 0,
             "display_mode": self.display_mode,
             "control_mode": self.control_mode,
             "controller": self.controller,
@@ -567,6 +571,23 @@ class Daemon:
                     overlay=bool(params.get("overlay", False)),
                     metadata=result.metadata,
                 )
+            elif method == "sim.scorecard" and isinstance(result, dict) and result.get("card"):
+                self._emit(
+                    "review.card",
+                    result["card"].get("title") or "Design Verification Scorecard",
+                    card=result["card"],
+                )
+            elif (
+                method == "sim.sweep"
+                and isinstance(result, dict)
+                and isinstance(result.get("scorecard"), dict)
+                and result["scorecard"].get("card")
+            ):
+                self._emit(
+                    "review.card",
+                    result["scorecard"]["card"].get("title") or "Sweep Scorecard",
+                    card=result["scorecard"]["card"],
+                )
             return result
 
         if self.control_mode == "human" and method in _AGENT_WRITE_METHODS:
@@ -581,6 +602,10 @@ class Daemon:
             "ws.snapshot",
             "ws.snapshots",
             "ws.restore",
+            "ws.branch",
+            "ws.branches",
+            "ws.switch",
+            "ws.compare",
             "ws.commit",
             "ws.rollback",
             "edit.set-param",
@@ -590,11 +615,21 @@ class Daemon:
             groups = self.sandbox.prepare(method, params)
         elif method == "snap.layout":
             plan = self.layouts.prepare(**params)
-        elif method not in {"eval", "inspect.libs", "inspect.cells", "inspect.cell", "inspect.cdf"}:
+        elif method == "snap.schematic":
+            if not params.get("lib") or not params.get("cell"):
+                raise HarnessError("E_RENDER", "snap.schematic requires lib and cell")
+        elif method not in {
+            "eval",
+            "inspect.libs",
+            "inspect.cells",
+            "inspect.cell",
+            "inspect.cdf",
+            "inspect.netlist",
+        }:
             raise HarnessError("E_CONN", f"Unknown method: {method}")
         if method == "eval" and params.get("timeout", 30) <= 0:
             raise HarnessError("E_SKILL", "Expected a positive timeout")
-        if not self.bridge and method not in {"ws.rollback", "ws.snapshots"}:
+        if not self.bridge and method not in {"ws.rollback", "ws.snapshots", "ws.branches"}:
             self._start()
         try:
             if workspace:
@@ -619,7 +654,8 @@ class Daemon:
                             target_inst = edits[-1][0] if edits else None
                         elif groups.get("structural_ops"):
                             last_step = groups["structural_ops"][-1]
-                            target_cell, target_view = last_step["cell"], last_step["view"]
+                            if last_step.get("action") != "delete_view":
+                                target_cell, target_view = last_step["cell"], last_step["view"]
                     summary = f"Edited {target_cell}/{target_view}" + (
                         f" ({target_inst})" if target_inst else ""
                     )
@@ -658,8 +694,34 @@ class Daemon:
                         lib, cell, view = self._scratch_default_view()
                         if lib and cell and view:
                             self._focus_view(lib, cell, view)
+                elif method == "ws.branch":
+                    self._emit(
+                        "branch",
+                        f"Created branch {result['name']}"
+                        + (" (active)" if result.get("switched") else ""),
+                        workspace=self.sandbox.name,
+                        branch=result,
+                    )
+                elif method == "ws.switch":
+                    valid_views = set(result.get("cells_views") or [])
+                    if self.focus and (
+                        self.focus.get("lib") != self.sandbox.name
+                        or f"{self.focus.get('cell')}/{self.focus.get('view')}" not in valid_views
+                    ):
+                        self.focus = None
+                    self._emit(
+                        "branch.switch",
+                        f"Switched Scratch to branch {result['name']}",
+                        workspace=self.sandbox.name,
+                        branch=result,
+                    )
+                    if self.display_mode == "gui" and self.auto_follow:
+                        lib, cell, view = self._scratch_default_view()
+                        if lib and cell and view:
+                            self._focus_view(lib, cell, view)
                 elif method in ("ws.commit", "ws.rollback"):
-                    self.focus = None
+                    if not (method == "ws.commit" and result.get("kept_scratch")):
+                        self.focus = None
                     self._emit(
                         method.split(".")[1],
                         "Committed Scratch changes" if method == "ws.commit" else "Rolled back Scratch",
@@ -680,11 +742,34 @@ class Daemon:
                         metadata=result.metadata,
                     )
                 return result
+            if method == "snap.schematic":
+                from ..oob import schematic_snap
+
+                view = params.get("view") or "schematic"
+                geo_raw = call(self.bridge, "vhSchematicGeo", params["lib"], params["cell"], view)
+                result = schematic_snap.render(
+                    params["lib"],
+                    params["cell"],
+                    view,
+                    geo_raw,
+                    theme=params.get("theme", "light"),
+                    show_params=bool(params.get("show_params", True)),
+                    show_labels=bool(params.get("show_labels", True)),
+                )
+                self._emit(
+                    "snap.schematic",
+                    f"Schematic snapshot {params['lib']}/{params['cell']}/{view}",
+                    lib=params["lib"],
+                    cell=params["cell"],
+                    view=view,
+                    metadata=result.metadata,
+                )
+                return result
             if method == "eval":
                 result = evaluate(self.bridge, **params)
                 self._emit("eval", "Executed SKILL expression")
                 return result
-            return inspect_oa(self.bridge, method, params)
+            return inspect_oa(self.bridge, method, params, work_dir=self.work_dir)
         except SessionLost:
             self.stop_session(graceful=False)
             raise

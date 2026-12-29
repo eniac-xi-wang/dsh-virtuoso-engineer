@@ -186,7 +186,17 @@ def _load_font(ImageFont, size, *, bold=False, mono=False):
     return ImageFont.load_default(size)
 
 
-def render(path, *, top, roi=None, layers=None, drc=None, drc_labels=None):
+def render(
+    path,
+    *,
+    top,
+    roi=None,
+    layers=None,
+    drc=None,
+    drc_labels=None,
+    hide_labels: bool = False,
+    label_size: float = 10.5,
+):
     db, Image, ImageDraw, ImageFont = _deps()
     drc = list(drc or [])
     drc_labels = list(drc_labels or [])
@@ -246,14 +256,15 @@ def render(path, *, top, roi=None, layers=None, drc=None, drc_labels=None):
         for idx in layer_indices:
             shapes = cell.begin_shapes_rec_overlapping(idx, clip)
             regions.append((db.Region(shapes) & db.Region(clip)).merged())
-            it = cell.begin_shapes_rec_overlapping(idx, clip)
-            while not it.at_end() and len(texts) < 40:
-                sh = it.shape()
-                if sh.is_text():
-                    txt = sh.text
-                    pt = it.trans() * db.Point(txt.x, txt.y)
-                    texts.append((txt.string, pt.x * dbu, pt.y * dbu))
-                it.next()
+            if not hide_labels:
+                it = cell.begin_shapes_rec_overlapping(idx, clip)
+                while not it.at_end() and len(texts) < 80:
+                    sh = it.shape()
+                    if sh.is_text():
+                        txt = sh.text
+                        pt = it.trans() * db.Point(txt.x, txt.y)
+                        texts.append((txt.string, pt.x * dbu, pt.y * dbu))
+                    it.next()
 
         return _draw(
             Image,
@@ -267,6 +278,8 @@ def render(path, *, top, roi=None, layers=None, drc=None, drc_labels=None):
             texts,
             drc,
             drc_labels,
+            hide_labels=hide_labels,
+            label_size=label_size,
         )
     except (RuntimeError, ValueError, OSError, ArithmeticError, TypeError) as exc:
         raise HarnessError("E_RENDER", f"Cannot render layout: {exc}") from exc
@@ -278,7 +291,101 @@ def _scale_bar_um(dx: float) -> float:
     return next((n * base for n in (1, 2, 5, 10) if n * base >= target), base)
 
 
-def _draw(Image, ImageDraw, ImageFont, name, roi, dbu, layers, regions, texts, drc, drc_labels):
+def _rects_overlap(a, b, pad=2):
+    return not (a[2] + pad < b[0] or a[0] - pad > b[2] or a[3] + pad < b[1] or a[1] - pad > b[3])
+
+
+def _draw_non_overlapping_labels(edges, texts, *, x0, y0, x1, y1, px, py, w, h, scale, lbl_font, clean):
+    """Place GDS pin/net labels without mutual overlap, adding subtle pill halos and leaders."""
+    # Deduplicate identical labels at nearly identical positions
+    deduped = []
+    seen = []
+    for txt, tx, ty in texts:
+        text = str(txt or "").strip()
+        if not text or not (x0 <= tx <= x1 and y0 <= ty <= y1):
+            continue
+        ux, vy = px(tx) * scale, py(ty) * scale
+        if any(s == text and abs(sx - ux) < 8 * scale and abs(sy - vy) < 8 * scale for s, sx, sy in seen):
+            continue
+        seen.append((text, ux, vy))
+        deduped.append((text, ux, vy))
+
+    # Sort bottom-to-top, left-to-right so port rows stagger deterministically
+    deduped.sort(key=lambda item: (round(item[2] / (10 * scale)), item[1]))
+    placed_boxes = []
+    pad_x = 4 * scale
+    pad_y = 2 * scale
+    max_w = w * scale
+    max_h = h * scale
+
+    for raw_text, ux, vy in deduped:
+        label = raw_text if len(raw_text) <= 36 else f"{raw_text[:22]}...{raw_text[-10:]}"
+        label = clean(label)
+        tb = edges.textbbox((0, 0), label, font=lbl_font)
+        tw = (tb[2] - tb[0]) + 2 * pad_x
+        th = (tb[3] - tb[1]) + 2 * pad_y
+        step_y = th + 4 * scale
+        step_x = max(tw // 2 + 8 * scale, 22 * scale)
+
+        candidates = [
+            (0, 0),
+            (0, -step_y),
+            (0, step_y),
+            (0, -2 * step_y),
+            (0, 2 * step_y),
+            (step_x, -step_y),
+            (-step_x, -step_y),
+            (step_x, step_y),
+            (-step_x, step_y),
+            (0, -3 * step_y),
+            (0, 3 * step_y),
+            (step_x, 0),
+            (-step_x, 0),
+        ]
+        chosen = None
+        for dx_off, dy_off in candidates:
+            cx = min(max(ux + dx_off, tw / 2 + 3 * scale), max_w - tw / 2 - 3 * scale)
+            cy = min(max(vy + dy_off, th / 2 + 3 * scale), max_h - th / 2 - 3 * scale)
+            box_rect = (cx - tw / 2, cy - th / 2, cx + tw / 2, cy + th / 2)
+            if not any(_rects_overlap(box_rect, prev, pad=2 * scale) for prev in placed_boxes):
+                chosen = (cx, cy, box_rect)
+                break
+        if chosen is None:
+            cx = min(max(ux, tw / 2 + 3 * scale), max_w - tw / 2 - 3 * scale)
+            cy = min(max(vy - step_y, th / 2 + 3 * scale), max_h - th / 2 - 3 * scale)
+            chosen = (cx, cy, (cx - tw / 2, cy - th / 2, cx + tw / 2, cy + th / 2))
+
+        cx, cy, box_rect = chosen
+        placed_boxes.append(box_rect)
+        if abs(cx - ux) > 3 * scale or abs(cy - vy) > 3 * scale:
+            edges.line((ux, vy, cx, cy), fill=(226, 232, 240, 155), width=max(1, scale // 2))
+            r = 2 * scale
+            edges.ellipse((ux - r, vy - r, ux + r, vy + r), fill="#f8fafc")
+        edges.rectangle(
+            box_rect,
+            fill=(17, 18, 20, 212),
+            outline=(100, 110, 130, 185),
+            width=max(1, scale // 2),
+        )
+        edges.text((cx, cy), label, font=lbl_font, fill="#f8fafc", anchor="mm")
+
+
+def _draw(
+    Image,
+    ImageDraw,
+    ImageFont,
+    name,
+    roi,
+    dbu,
+    layers,
+    regions,
+    texts,
+    drc,
+    drc_labels,
+    *,
+    hide_labels: bool = False,
+    label_size: float = 10.5,
+):
     x0, y0, x1, y1 = roi
     dx, dy = x1 - x0, y1 - y0
     zoom = min(1040 / dx, 760 / dy)
@@ -291,7 +398,7 @@ def _draw(Image, ImageDraw, ImageFont, name, roi, dbu, layers, regions, texts, d
     legend_rows = math.ceil(len(layers) / columns)
     top = 74 + 22 * legend_rows
     right, bottom = left + w, top + h
-    height = bottom + 58
+    height = bottom + 64
     scale = 2
 
     image = Image.new("RGB", (width * scale, height * scale), _BG)
@@ -301,13 +408,32 @@ def _draw(Image, ImageDraw, ImageFont, name, roi, dbu, layers, regions, texts, d
     def font(size, *, bold=False, mono=False):
         key = (size, bold, mono)
         if key not in fonts:
-            fonts[key] = _load_font(ImageFont, size * scale, bold=bold, mono=mono)
+            fonts[key] = _load_font(ImageFont, max(8, round(size * scale)), bold=bold, mono=mono)
         return fonts[key]
 
-    ascii_only = not getattr(font(13), "path", None)
+    def _has_glyph(fnt, ch: str) -> bool:
+        try:
+            # Pillow TrueType fonts return identical missing-glyph boxes for tofu; compare against control char
+            m_ch = list(fnt.getmask(ch))
+            m_bad = list(fnt.getmask("\ufffe"))
+            return bool(m_ch) and m_ch != m_bad
+        except Exception:
+            return False
+
+    f_probe = font(13)
+    ascii_only = (
+        not getattr(f_probe, "path", None)
+        or not _has_glyph(f_probe, "µ")
+        or not _has_glyph(f_probe, "×")
+        or not _has_glyph(f_probe, "—")
+    )
 
     def clean(label):
-        return label.replace("µ", "u").replace("×", "x") if ascii_only else label
+        return (
+            label.replace("µ", "u").replace("×", "x").replace("—", "-")
+            if ascii_only
+            else label
+        )
 
     def px(x):
         return (x - x0) / dx * w
@@ -316,7 +442,7 @@ def _draw(Image, ImageDraw, ImageFont, name, roi, dbu, layers, regions, texts, d
         return (y1 - y) / dy * h
 
     # Minimal technical header
-    draw.text((left * scale, 22 * scale), clean(f"Layout — {name[:44]}"), font=font(16, bold=True), fill=_TEXT_PRI, anchor="lm")
+    draw.text((left * scale, 22 * scale), clean(f"Layout — {name[:48]}"), font=font(16, bold=True), fill=_TEXT_PRI, anchor="lm")
     meta_txt = f"{dx:.4g} × {dy:.4g} µm  |  {len(layers)} layers"
     if drc:
         meta_txt += f"  |  {len(drc)} DRC"
@@ -350,7 +476,7 @@ def _draw(Image, ImageDraw, ImageFont, name, roi, dbu, layers, regions, texts, d
         grid.line((0, p * scale, tick_len, p * scale), fill=_SPINE, width=scale)
         grid.line((w * scale - tick_len // 2, p * scale, w * scale, p * scale), fill=_SPINE, width=scale)
         draw.text(((left - 9) * scale, (top + p) * scale), f"{y:.6g}", font=font(11), fill=_TEXT_SEC, anchor="rm")
-    draw.text(((left + w / 2) * scale, (bottom + 40) * scale), clean("X (µm)"), font=font(12, bold=True), fill=_TEXT_PRI, anchor="mm")
+    draw.text(((left + w / 2) * scale, (bottom + 42) * scale), clean("X (µm)"), font=font(12, bold=True), fill=_TEXT_PRI, anchor="mm")
 
     def points(ring):
         return [(round(px(p.x * dbu) * scale), round(py(p.y * dbu) * scale)) for p in ring]
@@ -369,7 +495,7 @@ def _draw(Image, ImageDraw, ImageFont, name, roi, dbu, layers, regions, texts, d
         )
         draw.text(
             ((lx + 17) * scale, ly * scale),
-            clean(pair if label == pair else f"{label[:14]} ({pair})"),
+            clean(pair if label == pair else f"{label[:16]} ({pair})"),
             font=font(11, mono=True),
             fill=_TEXT_SEC,
             anchor="lm",
@@ -399,31 +525,44 @@ def _draw(Image, ImageDraw, ImageFont, name, roi, dbu, layers, regions, texts, d
                 ring = points(poly.each_point_hull() if i == -1 else poly.each_point_hole(i))
                 edges.line(ring + ring[:1], fill=layer["color"], width=scale + 1, joint="curve")
 
-    for txt, tx, ty in texts:
-        if x0 <= tx <= x1 and y0 <= ty <= y1:
-            ux, vy = px(tx) * scale, py(ty) * scale
-            edges.text((ux, vy), clean(txt[:24]), font=font(11, mono=True), fill="#ffffff", anchor="mm")
-
-    # Crisp rectangular scale bar inside bottom-right
-    bar_um = _scale_bar_um(dx)
-    bar_px = max(24, round(bar_um / dx * w)) * scale
-    bx1 = (w - 14) * scale
-    bx0 = max(14 * scale, bx1 - bar_px)
-    by = (h - 14) * scale
-    edges.rectangle(
-        (bx0 - 6 * scale, by - 18 * scale, bx1 + 6 * scale, by + 6 * scale),
-        fill=(17, 18, 20, 225),
-        outline=(82, 88, 102, 220),
-        width=scale,
-    )
-    edges.line((bx0, by, bx1, by), fill=_TEXT_PRI, width=2 * scale)
-    edges.line((bx0, by - 4 * scale, bx0, by + 1 * scale), fill=_TEXT_PRI, width=scale)
-    edges.line((bx1, by - 4 * scale, bx1, by + 1 * scale), fill=_TEXT_PRI, width=scale)
-    edges.text(((bx0 + bx1) / 2, by - 9 * scale), clean(f"{bar_um:g} µm"), font=font(10.5, mono=True), fill=_TEXT_PRI, anchor="mm")
+    if not hide_labels and texts:
+        _draw_non_overlapping_labels(
+            edges,
+            texts,
+            x0=x0,
+            y0=y0,
+            x1=x1,
+            y1=y1,
+            px=px,
+            py=py,
+            w=w,
+            h=h,
+            scale=scale,
+            lbl_font=font(max(7.5, min(float(label_size or 10.5), 18.0)), mono=True),
+            clean=clean,
+        )
 
     image.paste(plot, (left * scale, top * scale))
     draw.rectangle(
         (left * scale, top * scale, right * scale, bottom * scale), outline=_SPINE, width=scale
+    )
+
+    # Crisp rectangular scale bar placed OUTSIDE the plot box in the bottom-right footer
+    # so it NEVER covers bottom-row pins or active geometry.
+    bar_um = _scale_bar_um(dx)
+    bar_px = max(28, min(round(bar_um / dx * w), max(60, w // 3))) * scale
+    bx1 = right * scale
+    bx0 = max((left + w // 2 + 56) * scale, bx1 - bar_px)
+    by = (bottom + 46) * scale
+    draw.line((bx0, by, bx1, by), fill=_TEXT_PRI, width=2 * scale)
+    draw.line((bx0, by - 5 * scale, bx0, by + 1 * scale), fill=_TEXT_PRI, width=scale)
+    draw.line((bx1, by - 5 * scale, bx1, by + 1 * scale), fill=_TEXT_PRI, width=scale)
+    draw.text(
+        ((bx0 + bx1) / 2, by - 10 * scale),
+        clean(f"{bar_um:g} µm"),
+        font=font(10.5, mono=True),
+        fill=_TEXT_PRI,
+        anchor="mm",
     )
 
     # Crisp rectangular DRC violation markers + numeric tag

@@ -16,42 +16,37 @@ vh inspect cdf LIB DEVICE --all
 - `libs` returns visible library names and technology bindings. `cells` returns matching names and views. Quote the case-sensitive glob to prevent shell expansion.
 - `cell` returns `instances` with master references and terminal-to-net connections, `pins` and `nets`. `--geo` adds the view bounding box, instance placement, orientation, boxes and pin boxes. Inspect the intended view before assigning a role to a device.
 - `cdf LIB CELL --inst INST` reads the instance CDF in the **parent schematic**. Without `--inst` it reads the named cell's CDF. Use `--all` for a missing field or hidden default. Parameters include `name`, `type`, `value`, `default`, `editable` and `display`.
+- `vh inspect netlist LIB CELL [VIEW] [--flat] [--out FILE] [--check-against FILE]` natively exports a runnable Spectre `.scs` subcircuit (or flat netlist) directly from the OA schematic hierarchy (using real `simInfo->spectre` `termOrder`, `propMapping`, and `model` parameters), returns a deterministic `oa_hash`, and with `--check-against` verifies 1-to-1 instance, model, terminal net, and SI-equivalent parameter parity against an existing Spectre testbench.
 
 ## Edit in Scratch
 
 One persistent Scratch workspace can be active per project. If `meta.workspace` is already set, inspect `vh ws diff` before deciding whether that workspace belongs to this task. Preserve unrelated work.
 
 1. Fork the smallest suitable scope with `vh ws fork LIB --cell CELL`. Omitting `--cell` copies the library's eligible OA views. Read `data.source`, `data.cell`, `data.tech_lib` and `data.workspace`. Copied instances retain their master references.
-2. Replace `SCRATCH` below with that exact workspace name. Choose the single edit or the inline JSON patch. Derive editable parameter names and units from the instance CDF.
+2. Replace `SCRATCH` below with that exact workspace name. Choose the single edit or the inline JSON patch. Derive editable parameter names and units from the instance CDF. Numeric SI equivalence (`72.0u` == `72u`, `0.7u` == `700n`) is accepted automatically, and batch patches report ALL parameter mismatches in a single error.
 3. Check the saved result and review the diff before simulation or writeback.
 
 ```sh
 vh edit set-param SCRATCH CELL schematic R0 r=2k
 vh edit patch '[{"lib":"SCRATCH","cell":"CELL","view":"schematic","inst":"R0","params":{"r":"2k"}}]'
-vh ws diff
+vh ws diff --cell CELL --view schematic
 ```
 
-`set-param` accepts several unique `PARAM=VALUE` assignments. `patch` accepts one JSON object or an array of objects, including changes to multiple forked views. Specify each instance parameter once. Use JSON strings for engineering suffixes.
+- Selective `vh ws diff --cell CELL [--view VIEW]` filters out unrelated cells in Scratch.
+- Selective `vh ws commit --cell CELL [--view VIEW] --keep` commits only the chosen cell/view(s) back to the source library, refreshes their baseline in Scratch, and keeps remaining uncommitted cells alive in Scratch.
+- `vh ws commit` (without `--keep` or remaining unselected cells) writes all changed views to the source and retires the workspace. Never retry a conflict automatically with `--force`.
+- `vh ws rollback` discards the active copy.
 
-Check `data.verified`. For a single edit inspect `before`, `after`, `properties` and `callbacks`. For a patch inspect `changes`. Look for callback-derived differences in `ws diff`. On a verification error inspect the saved CDF and diff before retrying. The diff covers instance parameters and properties. It is not a full layout or connectivity comparison.
+## Parallel candidate branches & multi-step checkpoints
 
-**Netlisting is separate.** The simulation command reads an existing input file. Regenerate or update the deck through the project's workflow and confirm it reflects the verified Scratch values before using its results.
-
-- `vh ws commit` writes changed views to the source and retires the workspace. Use it only for authorized writeback after verification. Check `data.committed` and re-read the source.
-- A source conflict requires review. `--force` can overwrite concurrent source changes. Never add it as an automatic retry.
-- `vh ws rollback` discards the active copy. Use it only when the changes may be discarded. If the user wants review first, leave Scratch intact.
-
-## Multi-step checkpoints for topology exploration
-
-`vh ws fork` automatically saves the clean forked state as checkpoint `s000` (`base`). During multi-round topology exploration, save named checkpoints inside Scratch before trying competing architectures or risky structural changes:
+`vh ws fork` starts on branch `main` and automatically saves checkpoint `s000` (`base`). For parallel topology exploration, create independent named branches inside Scratch and compare them non-destructively:
 
 ```sh
-vh ws snapshot miller-comp --note "UGBW=85MHz, PM=64deg"
-vh ws restore base
-vh ws snapshot folded-cascode --note "UGBW=140MHz, PM=58deg"
-vh ws snapshots
-vh ws restore miller-comp
+vh ws branch folded-cascode --note "Gain-boosted candidate"
+vh ws branch telescopic --from main --note "Lower power candidate"
+vh ws branches
+vh ws compare main folded-cascode --cell ota_top
+vh ws switch folded-cascode
 ```
 
-- Checkpoints live inside the Scratch directory (`_snapshots/`), exclude `.cdslck` lock files, and are removed automatically on `ws commit` or `ws rollback`.
-- `vh ws restore TARGET` accepts either a checkpoint `id` (`s001`) or `label` (`base`, `miller-comp`). Restoring never deletes other checkpoints, so you can switch freely between candidate topologies. In GUI mode with `auto_follow`, Live Stage refreshes to the restored view automatically.
+You can also capture linear checkpoints on any branch with `vh ws snapshot <label> --note "..."`, `vh ws snapshots`, and `vh ws restore <target>`. Both `_branches/` and `_snapshots/` live inside Scratch and are cleaned up automatically on full `ws commit` or `ws rollback`.

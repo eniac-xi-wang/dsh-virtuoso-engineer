@@ -32,11 +32,11 @@ Use the quick reference below for routine commands. Open only the task-specific 
 | Group | Purpose | Examples |
 | --- | --- | --- |
 | `connect` / `daemon` | Select a project and manage its service. | `vh daemon status` · `vh daemon start --work-dir .` (target) · `vh connect HOST --work-dir DIR` (client) |
-| `ws` | Create, checkpoint, restore, compare, commit or discard a Scratch copy. | `vh ws fork LIB --cell CELL` · `vh ws snapshot miller --note "PM=62deg"` · `vh ws snapshots` · `vh ws restore base` · `vh ws diff` · `vh ws commit` or `vh ws rollback` |
-| `inspect` | Read libraries, connectivity, geometry and CDF parameters. | `vh inspect libs` · `vh inspect cells LIB --filter 'amp*'` · `vh inspect cell LIB CELL VIEW --geo` · `vh inspect cdf LIB CELL --inst R0` |
-| `edit` | Change instance parameters in Scratch and verify saved values. | `vh edit set-param SCRATCH CELL schematic R0 r=2k` · `vh edit patch PATCH_JSON` |
-| `sim` | Submit a job and measure its PSF on the target. | `vh sim run bench.scs` · `vh sim status ID` · `vh sim list ID` · `vh sim op ID --fields region,vds,vdsat` · `vh sim query ID 'max(out)' --analysis tran.tran` · `vh sim eval ID --file measure.py` |
-| `snap` | Save a waveform or layout region as a PNG. | `vh snap wave ID in,out --window 0,100ns` · `vh snap layout LIB CELL layout --roi=0,0,20,12 --layers 11/0,12/0 --render-side remote` |
+| `ws` | Create, branch, checkpoint, compare, selectively commit or discard a Scratch copy. | `vh ws fork LIB --cell CELL` · `vh ws branch folded-v2` · `vh ws switch main` · `vh ws compare main folded-v2` · `vh ws snapshot miller --note "PM=62deg"` · `vh ws diff --cell CELL` · `vh ws commit --cell CELL --keep` or `vh ws rollback` |
+| `inspect` | Read libraries, connectivity, geometry, CDF, and export/audit native Spectre netlists. | `vh inspect libs` · `vh inspect cells LIB --filter 'amp*'` · `vh inspect cell LIB CELL VIEW --geo` · `vh inspect cdf LIB CELL --inst R0` · `vh inspect netlist LIB CELL --out dut.scs --check-against tb.scs` |
+| `edit` | Change CDF parameters (numeric SI equivalence + aggregated batch errors) or apply schematic/layout/analog primitives in Scratch. | `vh edit set-param SCRATCH CELL schematic R0 r=2k` · `vh edit patch PATCH_JSON` (supports `move_inst`, `copy_group`, `replace`, `create_symbol`, `place_matched_pair`, `bus_multifinger`, `add_guard_ring`, `route_bus`) |
+| `sim` | Submit jobs, run bounded parameter/corner sweeps, query PSF, and build Spec Scorecards. | `vh sim run bench.scs` · `vh sim status ID` · `vh sim op ID --fields region,vds,vdsat` · `vh sim scorecard ID --ac-signal vout --op-runs nom=ID1,lo=ID2 --spec '{"av0_db":">=80","all_sat":true}'` · `vh sim sweep tb.scs --param vcm=0.45,0.6,0.75 --corners tt,ff,ss` |
+| `snap` | Save a waveform, high-DPI OA schematic, or KLayout layout PNG to `.vh_cache/`. | `vh snap wave ID in,out --window 0,100ns` · `vh snap schematic LIB CELL --hide-params` · `vh snap layout LIB CELL layout --render-side remote` |
 | `api` / `eval` | Look up Cadence functions or execute SKILL directly. | `vh api search dbGetOverlaps` · `vh eval 'getVersion(t)' --timeout 10` |
 
 ## Safety and measurement checks

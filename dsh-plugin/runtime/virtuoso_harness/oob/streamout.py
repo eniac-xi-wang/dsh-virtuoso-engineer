@@ -127,6 +127,8 @@ class LayoutCache:
         drc_report=None,
         layer_map=None,
         lyp=None,
+        hide_labels=False,
+        label_size=10.5,
     ):
         side = layout_snap.render_side(render_side)
         drc_boxes = [layout_snap.box(b) for b in drc or []]
@@ -150,9 +152,25 @@ class LayoutCache:
             layers=layers or "auto",
             layer_map=self._file(layer_map or os.getenv("VH_LAYER_MAP")),
             lyp=self._file(lyp or os.getenv("VH_LYP")),
+            hide_labels=bool(hide_labels),
+            label_size=float(label_size or 10.5),
         )
 
-    def snapshot(self, bridge, *, ref, side, roi, drc, drc_labels, layers, layer_map, lyp):
+    def snapshot(
+        self,
+        bridge,
+        *,
+        ref,
+        side,
+        roi,
+        drc,
+        drc_labels,
+        layers,
+        layer_map,
+        lyp,
+        hide_labels=False,
+        label_size=10.5,
+    ):
         try:
             source, cds, default_map = call(bridge, "vhLayoutSource", ref)
             paths = Path(source), Path(cds), layer_map or self._file(default_map)
@@ -165,7 +183,15 @@ class LayoutCache:
                 if key not in self.entries and len(self.entries) >= 8:
                     self.entries.pop(next(iter(self.entries)))
                 self.entries[key] = entry
-            plan = dict(top=entry.top, layers=selected, roi=roi, drc=drc, drc_labels=drc_labels)
+            plan = dict(
+                top=entry.top,
+                layers=selected,
+                roi=roi,
+                drc=drc,
+                drc_labels=drc_labels,
+                hide_labels=hide_labels,
+                label_size=label_size,
+            )
             info = dict(render_side=side, cache_hit=hit, export_warnings=entry.warnings)
             if side == "local":
                 return Artifact(dict(info, gds_gzip=plan), entry.compressed())

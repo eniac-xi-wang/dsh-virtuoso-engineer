@@ -1,5 +1,8 @@
 """Pass data to native OA operations. SKILL owns CDF, saving, layout/schematic ops, and undo."""
 
+import math
+import re
+
 from virtuoso_bridge.virtuoso.layout import ops as layout_ops
 from virtuoso_bridge.virtuoso.ops import q
 from virtuoso_bridge.virtuoso.schematic import ops as sch_ops
@@ -9,14 +12,104 @@ from .bridge_adapter import call
 
 _EMPTY_VALUES = (None, "", "nil", False)
 
+_SI_SCALES = {
+    "a": 1e-18,
+    "f": 1e-15,
+    "p": 1e-12,
+    "n": 1e-9,
+    "u": 1e-6,
+    "µ": 1e-6,
+    "m": 1e-3,
+    "k": 1e3,
+    "K": 1e3,
+    "M": 1e6,
+    "meg": 1e6,
+    "MEG": 1e6,
+    "Meg": 1e6,
+    "g": 1e9,
+    "G": 1e9,
+    "t": 1e12,
+    "T": 1e12,
+}
+
+_SI_RE = re.compile(
+    r"^\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)\s*(meg|MEG|Meg|[afpnuµmkKMGTg])?(?:[A-Za-zΩ]*)?\s*$"
+)
+
+
+def parse_si_float(value) -> float | None:
+    """Parse Cadence/SPICE engineering strings like '72.0u', '700n', '1.5K', '2.5meg'."""
+    if isinstance(value, bool) or value is None:
+        return None
+    if isinstance(value, (int, float)):
+        return float(value) if math.isfinite(float(value)) else None
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    if not text:
+        return None
+    try:
+        v = float(text)
+        return v if math.isfinite(v) else None
+    except ValueError:
+        pass
+    m = _SI_RE.match(text)
+    if not m:
+        return None
+    base = float(m.group(1))
+    suffix = m.group(2)
+    scale = _SI_SCALES.get(suffix, 1.0) if suffix else 1.0
+    out = base * scale
+    return out if math.isfinite(out) else None
+
+
+def values_equivalent(a, b, *, rel_tol: float = 1e-5, abs_tol: float = 1e-18) -> bool:
+    """Return True if two CDF / Spectre parameter values match literally or numerically."""
+    if a == b:
+        return True
+    if isinstance(a, str) and isinstance(b, str) and a.strip() == b.strip():
+        return True
+    na = parse_si_float(a)
+    nb = parse_si_float(b)
+    if na is not None and nb is not None:
+        return abs(na - nb) <= max(abs_tol, rel_tol * max(abs(na), abs(nb)))
+    return False
+
+
+def _skill_list(items) -> str:
+    parts = []
+    for item in items:
+        if item is None or item is False:
+            parts.append("nil")
+        elif item is True:
+            parts.append("t")
+        elif isinstance(item, str):
+            parts.append(q(item))
+        elif isinstance(item, (int, float)):
+            parts.append(f"{item:g}")
+        elif isinstance(item, (list, tuple)):
+            parts.append(_skill_list(item))
+        else:
+            parts.append(q(str(item)))
+    return "list(" + " ".join(parts) + ")" if parts else "nil"
+
+
+def _skill_param_pairs(params: dict | None) -> str:
+    if not params:
+        return "nil"
+    return _skill_list([[str(k), str(v)] for k, v in params.items()])
+
 
 def edit(bridge, scratch, path, groups, *, patch):
     rows = call(bridge, "vhBatch", scratch, path, scratch, groups)
     changes = []
     for cell, view, values in rows:
         for inst, param, before, expected, after, prop, callback in values:
-            if after != expected:
-                raise HarnessError("E_CDF_VERIFY", f"Readback mismatch for {cell}/{inst}/{param}")
+            if not values_equivalent(after, expected):
+                raise HarnessError(
+                    "E_CDF_VERIFY",
+                    f"Readback mismatch for {cell}/{inst}/{param}: expected {expected!r}, got {after!r}",
+                )
             changes.append(
                 {
                     "cell": cell,
@@ -24,6 +117,7 @@ def edit(bridge, scratch, path, groups, *, patch):
                     "inst": inst,
                     "param": param,
                     "before": before,
+                    "requested": expected,
                     "after": after,
                     "property": prop,
                     "callback": bool(callback),
@@ -61,10 +155,7 @@ def _compile_op(op: dict) -> str:
         )
         params = op.get("params") or {}
         if params:
-            updates = " ".join(
-                f"vhChange(cv {q(op['name'])} {q(k)} {q(str(v))})" for k, v in params.items()
-            )
-            return f"progn({expr} {updates})"
+            return f"progn({expr} vhApplyParams(cv {q(op['name'])} {_skill_param_pairs(params)}))"
         return expr
 
     if kind == "delete_inst":
@@ -73,6 +164,61 @@ def _compile_op(op: dict) -> str:
             f"unless(i vhFail(\"E_SANDBOX\" {q('Instance not found: ' + op['name'])})) "
             f"dbDeleteObject(i))"
         )
+
+    if kind == "delete_insts":
+        names = [str(n) for n in op["names"]]
+        if not names:
+            raise ValueError("delete_insts requires non-empty names list")
+        return f"vhDeleteInsts(cv {_skill_list(names)})"
+
+    if kind == "move_inst":
+        orient = q(str(op["orient"])) if op.get("orient") else "nil"
+        if "dxy" in op:
+            dx, dy = float(op["dxy"][0]), float(op["dxy"][1])
+            return f"vhMoveInstDelta(cv {q(op['name'])} {dx:g} {dy:g} {orient})"
+        xy = op["xy"]
+        return f"vhMoveInst(cv {q(op['name'])} list({float(xy[0]):g} {float(xy[1]):g}) {orient})"
+
+    if kind == "rotate_inst":
+        return f"vhMoveInst(cv {q(op['name'])} nil {q(str(op['orient']))})"
+
+    if kind == "copy_inst":
+        src = str(op.get("src") or op["from"])
+        dst = str(op.get("dst") or op["name"])
+        xy = op.get("xy")
+        xy_expr = f"list({float(xy[0]):g} {float(xy[1]):g})" if xy is not None else "nil"
+        orient = q(str(op["orient"])) if op.get("orient") else "nil"
+        return f"vhCopyInst(cv {q(src)} {q(dst)} {xy_expr} {orient})"
+
+    if kind == "move_group":
+        names = [str(n) for n in op["names"]]
+        if not names:
+            raise ValueError("move_group requires non-empty names list")
+        dxy = op["dxy"]
+        return f"vhMoveGroup(cv {_skill_list(names)} {float(dxy[0]):g} {float(dxy[1]):g})"
+
+    if kind == "copy_group":
+        names = [str(n) for n in op["names"]]
+        if not names:
+            raise ValueError("copy_group requires non-empty names list")
+        dxy = op["dxy"]
+        prefix = str(op.get("prefix", "copy_"))
+        return f"vhCopyGroup(cv {_skill_list(names)} {float(dxy[0]):g} {float(dxy[1]):g} {q(prefix)})"
+
+    if kind == "delete_shapes":
+        layer = q(str(op["layer"])) if op.get("layer") else "nil"
+        purpose = q(str(op["purpose"])) if op.get("purpose") else "nil"
+        bbox = op.get("bbox")
+        bbox_expr = _skill_list([float(v) for v in bbox]) if bbox is not None else "nil"
+        include_vias = "t" if op.get("include_vias", False) else "nil"
+        return f"vhDeleteShapes(cv {layer} {purpose} {bbox_expr} {include_vias})"
+
+    if kind == "set_display":
+        sp = op.get("show_params", "keep")
+        st = op.get("show_term_labels", "keep")
+        sp_expr = q("keep") if sp == "keep" else ("t" if sp else "nil")
+        st_expr = q("keep") if st == "keep" else ("t" if st else "nil")
+        return f"vhSetDisplay(cv~>libName cv~>cellName cv~>viewName {sp_expr} {st_expr})"
 
     if kind == "add_pin":
         xy = op.get("xy", [0.0, 0.0])
@@ -144,10 +290,7 @@ def _compile_op(op: dict) -> str:
         )
         params = op.get("params") or {}
         if params:
-            updates = " ".join(
-                f"vhChange(cv {q(op['name'])} {q(k)} {q(str(v))})" for k, v in params.items()
-            )
-            return f"progn({expr} {updates})"
+            return f"progn({expr} vhApplyParams(cv {q(op['name'])} {_skill_param_pairs(params)}))"
         return expr
 
     if kind == "place_mosaic":
@@ -164,6 +307,141 @@ def _compile_op(op: dict) -> str:
             view=op.get("view", "layout"),
             instance_name=op.get("name"),
         )
+
+    # ---- P1.2 Analog Layout Primitives ----
+    if kind == "place_matched_pair":
+        names = op.get("names")
+        if isinstance(names, (list, tuple)) and len(names) == 2:
+            base_a, base_b = str(names[0]), str(names[1])
+        else:
+            base_a, base_b = str(op["name_a"]), str(op["name_b"])
+        xy = op.get("xy", [0.0, 0.0])
+        pattern = str(op.get("pattern", "interdigitated"))
+        if pattern not in ("interdigitated", "common_centroid"):
+            raise ValueError(f"Unsupported matched pair pattern: {pattern}")
+        units = int(op.get("units", op.get("fingers", 2)))
+        rows = int(op.get("rows", 1))
+        spacing = float(op.get("spacing", 0.25))
+        dummies = "t" if op.get("dummies", False) else "nil"
+        orient = str(op.get("orient", "R0"))
+        params_common = op.get("params") or {}
+        params_a = {**params_common, **(op.get("params_a") or {})}
+        params_b = {**params_common, **(op.get("params_b") or {})}
+        return (
+            f"vhPlaceMatchedPair(cv {q(op['lib'])} {q(op['cell'])} {q(op.get('view', 'layout'))} "
+            f"{q(base_a)} {q(base_b)} list({float(xy[0]):g} {float(xy[1]):g}) "
+            f"{q(pattern)} {units} {_skill_param_pairs(params_a)} {_skill_param_pairs(params_b)} "
+            f"{spacing:g} {dummies} {q(orient)} {rows})"
+        )
+
+    if kind == "bus_multifinger":
+        insts = [str(n) for n in op["instances"]]
+        if not insts:
+            raise ValueError("bus_multifinger requires non-empty instances list")
+        nets = op.get("nets") or {}
+        net_s = str(nets.get("S") or nets.get("s") or op.get("net_s") or "")
+        net_d = str(nets.get("D") or nets.get("d") or op.get("net_d") or "")
+        net_g = str(nets.get("G") or nets.get("g") or op.get("net_g") or "")
+        bus_layer = str(op.get("bus_layer", "M2"))
+        strap_layer = str(op.get("strap_layer", "M1"))
+        bus_width = float(op.get("bus_width", op.get("width", 0.2)))
+        via_name = str(op.get("via_name", "VIA1"))
+        pitch_offset = float(op.get("pitch_offset", 0.45))
+        return (
+            f"vhBusMultifinger(cv {_skill_list(insts)} {q(net_s)} {q(net_d)} {q(net_g)} "
+            f"{q(bus_layer)} {q(strap_layer)} {bus_width:g} {q(via_name)} {pitch_offset:g})"
+        )
+
+    if kind == "add_guard_ring":
+        bbox = op.get("bbox")
+        insts = op.get("instances")
+        bbox_expr = _skill_list([float(v) for v in bbox]) if bbox is not None else "nil"
+        insts_expr = _skill_list([str(n) for n in insts]) if insts else "nil"
+        ring_type = str(op.get("ring_type", "p")).lower()
+        default_imp = "PP" if ring_type.startswith("p") else "NP"
+        od_layer = str(op.get("od_layer", "OD"))
+        imp_layer = str(op.get("imp_layer", default_imp))
+        m1_layer = str(op.get("m1_layer", "M1"))
+        cont_layer = str(op.get("cont_layer", "CO"))
+        width = float(op.get("width", 0.4))
+        enclosure = float(op.get("enclosure", 0.6))
+        c_size = float(op.get("contact_size", 0.12))
+        c_space = float(op.get("contact_space", 0.32))
+        net_name = str(op.get("net", ""))
+        return (
+            f"vhAddGuardRing(cv {bbox_expr} {insts_expr} {q(od_layer)} {q(imp_layer)} "
+            f"{q(m1_layer)} {q(cont_layer)} {width:g} {enclosure:g} {c_size:g} {c_space:g} {q(net_name)})"
+        )
+
+    if kind == "add_well_tap":
+        xy = op["xy"]
+        count = int(op.get("count", 1))
+        dx = float(op.get("dx", 0.0))
+        dy = float(op.get("dy", 0.0))
+        lib = str(op.get("lib", ""))
+        cell = str(op.get("cell", ""))
+        view = str(op.get("view", "layout"))
+        orient = str(op.get("orient", "R0"))
+        params = op.get("params") or {}
+        tap_type = str(op.get("tap_type", "p")).lower()
+        od_layer = str(op.get("od_layer", "OD"))
+        imp_layer = str(op.get("imp_layer", "PP" if tap_type.startswith("p") else "NP"))
+        m1_layer = str(op.get("m1_layer", "M1"))
+        cont_layer = str(op.get("cont_layer", "CO"))
+        well_layer = str(op.get("well_layer", "" if tap_type.startswith("p") else "NW"))
+        tap_size = float(op.get("size", 0.48))
+        net_name = str(op.get("net", ""))
+        return (
+            f"vhAddWellTap(cv {q(lib)} {q(cell)} {q(view)} list({float(xy[0]):g} {float(xy[1]):g}) "
+            f"{count} {dx:g} {dy:g} {q(orient)} {_skill_param_pairs(params)} "
+            f"{q(od_layer)} {q(imp_layer)} {q(m1_layer)} {q(cont_layer)} {q(well_layer)} "
+            f"{tap_size:g} {q(net_name)})"
+        )
+
+    if kind == "route_bus":
+        raw_segs = op.get("segments")
+        if raw_segs:
+            segs = [
+                [
+                    str(s["layer"]),
+                    [float(s["from"][0]), float(s["from"][1])],
+                    [float(s["to"][0]), float(s["to"][1])],
+                    float(s.get("width", op.get("width", 0.2))),
+                ]
+                for s in raw_segs
+            ]
+        else:
+            pts = op["points"]
+            if len(pts) < 2:
+                raise ValueError("route_bus requires at least 2 points or explicit segments")
+            layers = op.get("layers")
+            default_layer = str(op.get("layer", "M1"))
+            default_w = float(op.get("width", 0.2))
+            segs = []
+            for idx in range(len(pts) - 1):
+                lyr = str(layers[idx]) if isinstance(layers, list) and idx < len(layers) else default_layer
+                segs.append(
+                    [
+                        lyr,
+                        [float(pts[idx][0]), float(pts[idx][1])],
+                        [float(pts[idx + 1][0]), float(pts[idx + 1][1])],
+                        default_w,
+                    ]
+                )
+        via_map_raw = op.get("via_map") or {}
+        via_pairs = []
+        if isinstance(via_map_raw, dict):
+            for k, v in via_map_raw.items():
+                a, sep, b = str(k).partition("-")
+                if not sep:
+                    a, sep, b = str(k).partition("/")
+                if sep:
+                    via_pairs.append([a.strip(), b.strip(), str(v)])
+        elif isinstance(via_map_raw, list):
+            for item in via_map_raw:
+                via_pairs.append([str(item[0]), str(item[1]), str(item[2])])
+        net_name = str(op.get("net", ""))
+        return f"vhRouteBus(cv {_skill_list(segs)} {_skill_list(via_pairs)} {q(net_name)})"
 
     if kind == "rect":
         x1, y1, x2, y2 = (float(v) for v in op["bbox"])
@@ -414,4 +692,124 @@ def diff(bridge, source, scratch, pairs, *, include_all: bool = False):
         "views": views,
         "changes": changes,
         "suppressed_defaults": suppressed_defaults,
+    }
+
+
+def capture_fingerprint(bridge, lib: str, pairs: list[tuple[str, str]]) -> dict:
+    """Capture a lightweight OA topology + non-default parameter fingerprint for fast branch compare."""
+    views_map = {}
+    for cell, view in pairs:
+        key = f"{cell}/{view}"
+        try:
+            raw_topo = call(bridge, "vhTopology", lib, cell, view)
+            raw_params = call(bridge, "vhReadParamsExt", lib, cell, view) or []
+        except HarnessError:
+            continue
+        cv_type, insts, terms, nets, layers, bbox = raw_topo
+        inst_map = {
+            row[0]: {
+                "lib": row[1],
+                "cell": row[2],
+                "view": row[3],
+                "terminals": {t[0]: t[1] for t in (row[4] or [])},
+            }
+            for row in (insts or [])
+        }
+        param_map = {}
+        for inst, kind, param, val, default in raw_params:
+            if _is_default_noise(val, default):
+                continue
+            param_map.setdefault(inst, {})[f"{kind}:{param}"] = val
+        views_map[key] = {
+            "cell": cell,
+            "view": view,
+            "cellview_type": cv_type,
+            "instances": inst_map,
+            "terminals": {r[0]: r[1] for r in (terms or [])},
+            "nets": sorted(r[0] for r in (nets or [])),
+            "layers": {f"{r[0]}/{r[1]}": r[2] for r in (layers or [])},
+            "bbox": bbox,
+            "params": param_map,
+        }
+    return {"views": views_map}
+
+
+def diff_fingerprints(
+    fp_a: dict,
+    fp_b: dict,
+    *,
+    label_a: str,
+    label_b: str,
+    cell_filter: set[str] | None = None,
+    view_filter: str | None = None,
+) -> dict:
+    """Compare two branch fingerprints without mounting or modifying live OA libraries."""
+    views_a = (fp_a or {}).get("views") or {}
+    views_b = (fp_b or {}).get("views") or {}
+
+    def _keep(key: str) -> bool:
+        c, _, v = key.partition("/")
+        if cell_filter and c not in cell_filter:
+            return False
+        if view_filter and v != view_filter:
+            return False
+        return True
+
+    keys_a = {k for k in views_a if _keep(k)}
+    keys_b = {k for k in views_b if _keep(k)}
+    only_a = sorted(keys_a - keys_b)
+    only_b = sorted(keys_b - keys_a)
+    view_diffs = []
+    param_diffs = []
+
+    for key in sorted(keys_a & keys_b):
+        va, vb = views_a[key], views_b[key]
+        ia, ib = va.get("instances") or {}, vb.get("instances") or {}
+        added_insts = sorted(set(ib) - set(ia))
+        removed_insts = sorted(set(ia) - set(ib))
+        nets_a, nets_b = set(va.get("nets") or []), set(vb.get("nets") or [])
+        added_nets = sorted(nets_b - nets_a)
+        removed_nets = sorted(nets_a - nets_b)
+
+        pa, pb = va.get("params") or {}, vb.get("params") or {}
+        local_pdiffs = []
+        for inst in sorted(set(pa) | set(pb)):
+            ma, mb = pa.get(inst) or {}, pb.get(inst) or {}
+            for pkey in sorted(set(ma) | set(mb)):
+                val_a, val_b = ma.get(pkey), mb.get(pkey)
+                if not values_equivalent(val_a, val_b):
+                    kind, _, pname = pkey.partition(":")
+                    entry = {
+                        "cell": va["cell"],
+                        "view": va["view"],
+                        "inst": inst,
+                        "kind": kind,
+                        "param": pname,
+                        "a": val_a,
+                        "b": val_b,
+                    }
+                    local_pdiffs.append(entry)
+                    param_diffs.append(entry)
+
+        if added_insts or removed_insts or added_nets or removed_nets or local_pdiffs:
+            view_diffs.append(
+                {
+                    "cell": va["cell"],
+                    "view": va["view"],
+                    "added_instances": added_insts,
+                    "removed_instances": removed_insts,
+                    "added_nets": added_nets,
+                    "removed_nets": removed_nets,
+                    "param_change_count": len(local_pdiffs),
+                }
+            )
+
+    return {
+        "branch_a": label_a,
+        "branch_b": label_b,
+        "only_in_a": only_a,
+        "only_in_b": only_b,
+        "views": view_diffs,
+        "changes": param_diffs,
+        "identical": not (only_a or only_b or view_diffs or param_diffs),
     }

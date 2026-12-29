@@ -120,12 +120,48 @@ def register(commands, options):
         help="Restore Scratch to a previous checkpoint without deleting other checkpoints",
     )
     ws_restore.add_argument("target", help="Checkpoint id (e.g. s001) or label (e.g. base)")
+    ws_branch = command(
+        ws, "branch", "ws.branch", help="Create a named parallel candidate branch inside Scratch"
+    )
+    ws_branch.add_argument("name", help="New branch name (e.g. folded-cascode-v2)")
+    ws_branch.add_argument(
+        "--from",
+        dest="from_ref",
+        help="Optional existing branch name or checkpoint id/label to branch from",
+    )
+    ws_branch.add_argument("--note", help="Short engineering note for this branch")
+    ws_branch.add_argument(
+        "--stay", action="store_true", help="Create the branch without switching to it"
+    )
+    command(ws, "branches", "ws.branches", help="List named candidate branches in Scratch")
+    ws_switch = command(
+        ws, "switch", "ws.switch", help="Switch active Scratch working tree to another branch"
+    )
+    ws_switch.add_argument("name", help="Target branch name")
+    ws_compare = command(
+        ws, "compare", "ws.compare", help="Compare two Scratch branches without mutating active state"
+    )
+    ws_compare.add_argument("branch_a", help="First branch name (or 'current')")
+    ws_compare.add_argument("branch_b", help="Second branch name (or 'current')")
+    ws_compare.add_argument("--cell", action="append", help="Filter comparison to specific cell(s)")
+    ws_compare.add_argument("--view", help="Filter comparison to a specific view")
     ws_diff = command(ws, "diff", "ws.diff")
+    ws_diff.add_argument(
+        "--cell", action="append", help="Filter diff to specific cell(s) (repeatable or comma-separated)"
+    )
+    ws_diff.add_argument("--view", help="Filter diff to a specific view (e.g. schematic, layout)")
     ws_diff.add_argument(
         "--all", action="store_true", help="Include empty/default CDF parameters on added/removed instances"
     )
     command(ws, "rollback", "ws.rollback")
     commit = command(ws, "commit", "ws.commit")
+    commit.add_argument(
+        "--cell", action="append", help="Selectively commit specific cell(s) (repeatable or comma-separated)"
+    )
+    commit.add_argument("--view", help="Selectively commit a specific view (e.g. schematic, layout)")
+    commit.add_argument(
+        "--keep", action="store_true", help="Keep Scratch alive after committing selected view(s)"
+    )
     commit.add_argument("--force", action="store_true", help="Overwrite conflicting source views")
 
     edit = group("edit", "Change CDF parameters or apply structural schematic/layout ops in Scratch")
@@ -155,6 +191,29 @@ def register(commands, options):
     cdf.add_argument("cell")
     cdf.add_argument("--inst")
     cdf.add_argument("--all", action="store_true")
+    netlist = command(
+        inspect,
+        "netlist",
+        "inspect.netlist",
+        help="Export native Spectre netlist from an OA schematic and optionally audit parity",
+    )
+    netlist.add_argument("lib")
+    netlist.add_argument("cell")
+    netlist.add_argument("view", nargs="?", default="schematic")
+    netlist.add_argument(
+        "--flat",
+        dest="subckt",
+        action="store_false",
+        default=True,
+        help="Emit top cell as flat top-level instances instead of a subckt wrapper",
+    )
+    netlist.add_argument("--out", metavar="FILE", help="Write exported Spectre netlist on daemon host")
+    netlist.add_argument(
+        "--check-against",
+        dest="check_against",
+        metavar="FILE",
+        help="Audit OA schematic instance/net/parameter parity against an existing Spectre netlist",
+    )
 
     sim = group("sim", "Queue simulations or DRC/LVS/PEX verification jobs and query results")
     run = command(sim, "run", "sim.run", help="Submit asynchronously and return a run ID")
@@ -197,7 +256,66 @@ def register(commands, options):
         help="Read a UTF-8 script on the client",
     )
     measure.add_argument("--timeout", type=float, default=30, metavar="SEC", help="Default 30s")
-    snap = group("snap", "Save a waveform or layout PNG to .vh_cache/")
+    scorecard = command(
+        sim,
+        "scorecard",
+        "sim.scorecard",
+        help="Audit MOSFET OP saturation/headroom, AC/Tran metrics, and spec Pass/Fail margins",
+    )
+    scorecard.add_argument("run_id", help="Primary completed run_id")
+    scorecard.add_argument("--ac-run", dest="ac_run", help="Optional AC run_id[:analysis]")
+    scorecard.add_argument("--ac-signal", dest="ac_signal", help="AC output node name (e.g. vout)")
+    scorecard.add_argument("--tran-run", dest="tran_run", help="Optional transient run_id[:analysis]")
+    scorecard.add_argument("--tran-signal", dest="tran_signal", help="Transient output node name")
+    scorecard.add_argument(
+        "--op-runs",
+        dest="op_runs",
+        help="Comma-separated [label=]run_id[:analysis] points for multi-endpoint/corner OP audit",
+    )
+    scorecard.add_argument(
+        "--spec",
+        help='JSON spec rules or @path.json (e.g. \'{"av0_db":">=80","ugbw_hz":">=120M","pm_deg":">=60","all_sat":true}\')',
+    )
+    scorecard.add_argument(
+        "--vds-margin", dest="vds_margin", type=float, default=0.04, help="Vds-Vdsat warning margin in V"
+    )
+    scorecard.add_argument("--title", help="Custom Review Card title")
+    scorecard.add_argument("--focus-lib", dest="focus_lib", help="Optional OA lib for clickable device focus")
+    scorecard.add_argument("--focus-cell", dest="focus_cell", help="Optional OA cell for clickable device focus")
+    scorecard.add_argument("--focus-view", dest="focus_view", help="Optional OA view for clickable device focus")
+    scorecard.add_argument(
+        "--out-card",
+        dest="out_card",
+        metavar="FILE",
+        help="Optional path to save Live Stage Review Card JSON (e.g. .vh_cache/scorecard.card.json)",
+    )
+
+    sweep = command(
+        sim,
+        "sweep",
+        "sim.sweep",
+        help="Run a bounded multi-parameter / corner / temperature Spectre sweep with automatic Scorecard",
+    )
+    sweep.add_argument("input", metavar="BASE_NETLIST")
+    sweep.add_argument(
+        "--param",
+        action="append",
+        metavar="NAME=v1,v2,...",
+        help="Parameter sweep axis (repeatable, e.g. --param vcm=0.45,0.6,0.75)",
+    )
+    sweep.add_argument("--corners", help="Comma-separated PDK model corners (e.g. tt,ff,ss)")
+    sweep.add_argument("--temps", help="Comma-separated temperatures in C (e.g. -40,27,125)")
+    sweep.add_argument("--ac-signal", dest="ac_signal", help="Optional AC output signal to score across sweep")
+    sweep.add_argument("--tran-signal", dest="tran_signal", help="Optional transient signal to score")
+    sweep.add_argument("--spec", help="Optional JSON spec rules or @path.json")
+    sweep.add_argument("--vds-margin", dest="vds_margin", type=float, default=0.04)
+    sweep.add_argument("--max-runs", dest="max_runs", type=int, default=16, help="Safety cap (<=32)")
+    sweep.add_argument(
+        "--no-wait", dest="wait", action="store_false", default=True, help="Return run_ids immediately"
+    )
+    sweep.add_argument("--timeout", type=float, default=180.0, metavar="SEC")
+
+    snap = group("snap", "Save a waveform, schematic, or layout PNG to .vh_cache/")
     wave = command(snap, "wave", "snap.wave", help="Plot selected PSF signals")
     for parser in (listing, op, query, wave):
         parser.add_argument("run_id")
@@ -270,10 +388,48 @@ def register(commands, options):
     layout.add_argument("--layer-map", help="Daemon-side Cadence stream-out layer map")
     layout.add_argument("--lyp", help="Daemon-side KLayout layer properties for names and colors")
     layout.add_argument(
+        "--hide-labels",
+        dest="hide_labels",
+        action="store_true",
+        help="Hide GDS text/pin labels for an uncluttered view",
+    )
+    layout.add_argument(
+        "--label-size",
+        dest="label_size",
+        type=float,
+        default=10.5,
+        help="Label font size in points (default 10.5)",
+    )
+    layout.add_argument(
         "--render-side",
         choices=("auto", "remote", "local"),
         default="auto",
         help="Auto prefers the daemon. Local rendering transfers the compressed GDS",
+    )
+
+    sch_snap = command(
+        snap,
+        "schematic",
+        "snap.schematic",
+        help="Render a high-DPI PNG directly from OA schematic geometry (no X11/schPlot needed)",
+    )
+    sch_snap.add_argument("lib")
+    sch_snap.add_argument("cell")
+    sch_snap.add_argument("view", nargs="?", default="schematic")
+    sch_snap.add_argument("--theme", choices=("light", "dark"), default="light")
+    sch_snap.add_argument(
+        "--hide-params",
+        dest="show_params",
+        action="store_false",
+        default=True,
+        help="Hide instance CDF parameter annotations to reduce clutter on large schematics",
+    )
+    sch_snap.add_argument(
+        "--hide-labels",
+        dest="show_labels",
+        action="store_false",
+        default=True,
+        help="Hide wire/pin text labels",
     )
 
     evaluate = command(commands, "eval", "eval", help="Run SKILL directly, outside edit guards")

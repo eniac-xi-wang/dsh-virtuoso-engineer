@@ -32,26 +32,34 @@ Instead of raw `vh eval`, use `vh edit patch` with declarative `ops` inside Scra
   ]
 }
 ```
-Supported schematic ops: `add_inst`, `delete_inst`, `add_pin`, `add_wire`, `wire_terms`, `label_term`.
+Supported schematic ops: `add_inst`, `delete_inst`, `delete_insts`, `move_inst`, `rotate_inst`, `copy_inst`, `move_group`, `copy_group`, `add_pin`, `add_wire`, `wire_terms`, `label_term`, `set_display`.
 
-### Layout ops
+### Hierarchical symbol generation & view management
+Use top-level patch flags inside `vh edit patch`:
+- `{"lib":"SCRATCH","cell":"boost_n","view":"symbol","create_symbol":true}` — auto-generates a clean Cadence `symbol` cellView from `boost_n/schematic` terminals (inputs left, outputs right, supplies top, grounds bottom), ready to instantiate in a clean hierarchical top-level schematic!
+- `{"lib":"SCRATCH","cell":"CELL","view":"layout","replace":true,"ops":[...]}` — safely closes any preview window, replaces the view cleanly, and applies `ops`.
+- `{"lib":"SCRATCH","cell":"CELL","view":"layout","delete_view":true}` — safely removes a view inside Scratch.
+
+### Layout ops & Analog Layout Primitives
 ```json
 {
   "lib": "vh_scratch_xxx",
-  "cell": "demo_rc_lpf",
+  "cell": "ota_top",
   "view": "layout",
   "create": true,
   "ops": [
-    {"op": "place_inst", "lib": "PDK", "cell": "nmos", "name": "M0", "xy": [0.0, 0.0], "params": {"w": "2u", "l": "0.18u"}},
-    {"op": "place_mosaic", "lib": "PDK", "cell": "cap_unit", "name": "C_ARR", "xy": [10.0, 0.0], "rows": 2, "cols": 2, "dx": 4.0, "dy": 4.0},
-    {"op": "rect", "layer": "M1", "purpose": "drawing", "bbox": [0.0, 1.0, 8.0, 1.4]},
-    {"op": "path", "layer": "M2", "purpose": "drawing", "width": 0.4, "points": [[1.0, 1.2], [1.0, 5.0], [6.0, 5.0]]},
-    {"op": "via", "via_name": "M1_M2", "xy": [1.0, 1.2], "rows": 2, "cols": 2},
-    {"op": "pin", "name": "out", "direction": "output", "layer": "M2", "bbox": [5.6, 4.8, 6.4, 5.2]}
+    {"op": "place_matched_pair", "lib": "PDK", "cell": "nch", "names": ["M1", "M2"], "xy": [0.0, 0.0], "pattern": "common_centroid", "units": 4, "dummies": true, "spacing": 0.25, "params": {"wf": "4u", "l": "200n"}},
+    {"op": "bus_multifinger", "instances": ["M1_0", "M1_1", "M1_2", "M1_3"], "nets": {"S": "vtail", "D": "vd1", "G": "vinp"}, "bus_layer": "M2", "strap_layer": "M1", "via_name": "VIA1"},
+    {"op": "add_guard_ring", "instances": ["M1_0", "M2_0"], "ring_type": "p", "net": "vss", "width": 0.4, "enclosure": 0.6},
+    {"op": "add_well_tap", "xy": [-1.0, 4.0], "count": 4, "dx": 4.0, "tap_type": "n", "net": "vdd"},
+    {"op": "route_bus", "points": [[0.0, 2.0], [10.0, 2.0], [10.0, 8.0]], "layers": ["M2", "M3"], "width": 0.3, "via_map": {"M2-M3": "VIA2"}, "net": "vout"}
   ]
 }
 ```
-Supported layout ops: `place_inst`, `place_mosaic`, `rect`, `path`, `polygon`, `via`, `pin`, `label`, `clear_routing`.
+Supported layout ops:
+- Local edits: `place_inst`, `place_mosaic`, `move_inst`, `rotate_inst`, `copy_inst`, `delete_inst`, `delete_insts`, `move_group`, `copy_group`, `delete_shapes`, `clear_routing`
+- Analog primitives: `place_matched_pair` (`interdigitated` / `common_centroid` + `dummies` + auto-pitch), `bus_multifinger` (auto S/D/G strapping with vias), `add_guard_ring`, `add_well_tap`, `route_bus` (multi-layer Manhattan routing with auto-vias)
+- Shapes: `rect`, `path`, `polygon`, `via`, `pin`, `label`.
 
 ## 3. High-Res Layout Snapshots with Auto-ROI & DRC Reports
 

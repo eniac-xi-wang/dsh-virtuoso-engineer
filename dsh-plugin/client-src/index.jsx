@@ -342,8 +342,30 @@ function createVirtuosoClientStore(ctx) {
       return rpc('listCells', { sessionId: String(sessionId || 'default'), lib });
     },
 
-    async wsDiff(sessionId) {
-      return rpc('wsDiff', { sessionId: String(sessionId || 'default') });
+    async wsDiff(sessionId, opts) {
+      return rpc('wsDiff', { sessionId: String(sessionId || 'default'), ...(opts || {}) });
+    },
+
+    async wsBranches(sessionId) {
+      return rpc('wsBranches', { sessionId: String(sessionId || 'default') });
+    },
+
+    async wsBranch(sessionId, opts) {
+      const entry = getEntry(sessionId);
+      const res = await rpc('wsBranch', { sessionId: entry.sessionId, ...(opts || {}) });
+      if (res?.state) publish(entry, res.state);
+      return res;
+    },
+
+    async wsSwitch(sessionId, name) {
+      const entry = getEntry(sessionId);
+      const res = await rpc('wsSwitch', { sessionId: entry.sessionId, name });
+      if (res?.state) publish(entry, res.state);
+      return res;
+    },
+
+    async wsCompare(sessionId, opts) {
+      return rpc('wsCompare', { sessionId: String(sessionId || 'default'), ...(opts || {}) });
     },
 
     async wsSnapshots(sessionId) {
@@ -447,9 +469,13 @@ async function copyText(text) {
 function friendlyFrameTitle(frame, lang) {
   const zh = lang === 'zh';
   if (!frame) return '';
+  if (frame.kind === 'review.card') {
+    const raw = String(frame.card?.title || frame.title || '').trim();
+    return `${zh ? '评审' : 'Review'} · ${raw || (zh ? '指标卡' : 'Scorecard')}`;
+  }
   if (frame.kind === 'artifact') {
     const raw = String(frame.title || '').replace(/\.png$/i, '').trim();
-    const isAutoName = /^(wave|layout|snap)[_-]?[0-9a-f]{4,}$/i.test(raw) || raw === '';
+    const isAutoName = /^(wave|layout|schematic|snap)[_-]?[0-9a-f]{4,}$/i.test(raw) || raw === '';
     if (frame.subkind === 'wave' || frame.waveSpec) {
       const sig = frame.waveSpec?.signals ? String(frame.waveSpec.signals) : '';
       const label = !isAutoName ? raw : sig || (zh ? '仿真曲线' : 'Plot');
@@ -459,11 +485,19 @@ function friendlyFrameTitle(frame, lang) {
       const label = !isAutoName ? raw : (zh ? '版图视图' : 'Layout');
       return `${zh ? '版图' : 'Layout'} · ${label}`;
     }
+    if (frame.subkind === 'schematic') {
+      const label = !isAutoName ? raw : (zh ? '原理图' : 'Schematic');
+      return `${zh ? '原理图' : 'Schematic'} · ${label}`;
+    }
     return `${zh ? '切图' : 'Snap'} · ${isAutoName ? (zh ? '设计图' : 'Image') : raw}`;
   }
   if (frame.kind === 'snap.wave') {
     const sig = frame.data?.signals ? String(frame.data.signals) : (zh ? '仿真曲线' : 'Plot');
     return `${zh ? '波形' : 'Wave'} · ${sig}`;
+  }
+  if (frame.kind === 'snap.schematic') {
+    const cell = frame.data?.cell ? String(frame.data.cell) : (zh ? '原理图' : 'Schematic');
+    return `${zh ? '原理图' : 'Schematic'} · ${cell}`;
   }
   if (frame.kind === 'snap.layout') {
     const cell = frame.data?.cell ? String(frame.data.cell) : (zh ? '版图' : 'Layout');
@@ -1534,8 +1568,173 @@ function VirtuosoVncViewport({
   );
 }
 
-/** Auto-pushed PNG / Interactive Wave / Friendly Starter Stage */
-function ArtifactViewport({ sessionId, store, frame }) {
+/** Structured Design Review Card (Spec Scorecard + OP Tables + Clickable Virtuoso Focus) */
+function ReviewCardViewport({ sessionId, store, card, defaultFocus, onFocused }) {
+  const { lang, t } = useMemo(() => getTranslator(), []);
+  const [focusBusy, setFocusBusy] = useState('');
+  const [focusErr, setFocusErr] = useState(null);
+
+  const focusLib = card?.focus_lib || defaultFocus?.lib || '';
+  const focusCell = card?.focus_cell || defaultFocus?.cell || '';
+  const focusView = card?.focus_view || defaultFocus?.view || 'schematic';
+  const canFocus = Boolean(focusLib && focusCell);
+
+  const statusLabel = (st) => {
+    const low = String(st || 'info').toLowerCase();
+    if (low === 'pass') return t.cardStatusPass;
+    if (low === 'warn') return t.cardStatusWarn;
+    if (low === 'fail') return t.cardStatusFail;
+    return t.cardStatusInfo;
+  };
+
+  const statusPillClass = (st) => {
+    const low = String(st || 'info').toLowerCase();
+    if (low === 'pass') return 'vh-badge vh-pill-pass';
+    if (low === 'warn') return 'vh-badge vh-pill-warn';
+    if (low === 'fail') return 'vh-badge vh-pill-fail';
+    return 'vh-badge vh-pill-info';
+  };
+
+  const handleFocus = async (instName = '') => {
+    if (!canFocus) return;
+    setFocusBusy(instName || '__view__');
+    setFocusErr(null);
+    try {
+      await store.focusView(sessionId, {
+        lib: focusLib,
+        cell: focusCell,
+        view: focusView,
+        ...(instName ? { inst: instName } : {}),
+      });
+      onFocused?.();
+    } catch (e) {
+      setFocusErr(translateError(e?.message || String(e), lang));
+    } finally {
+      setFocusBusy('');
+    }
+  };
+
+  const specs = Array.isArray(card?.specs) ? card.specs : [];
+  const tables = Array.isArray(card?.tables) ? card.tables : [];
+  const notes = Array.isArray(card?.notes) ? card.notes : [];
+
+  return (
+    <div className="vh-card-view">
+      <div className="vh-card-header">
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0, flexWrap: 'wrap' }}>
+          <span className="vh-badge vh-badge-artifact">{t.cardBadge}</span>
+          <span className={statusPillClass(card?.status)}>{statusLabel(card?.status)}</span>
+          <strong style={{ fontSize: 13 }}>{card?.title || t.cardBadge}</strong>
+          {card?.subtitle && <span className="vh-hint">· {card.subtitle}</span>}
+        </div>
+        {canFocus && (
+          <button
+            type="button"
+            className="vh-btn vh-btn-sm vh-btn-primary"
+            disabled={Boolean(focusBusy)}
+            onClick={() => handleFocus('')}
+          >
+            {focusBusy === '__view__' ? '...' : t.cardOpenVirtuoso}
+          </button>
+        )}
+      </div>
+
+      <div className="vh-card-body">
+        {focusErr && <div className="vh-error">{focusErr}</div>}
+        {card?.summary && <div className="vh-card-summary">{card.summary}</div>}
+
+        {specs.length > 0 && (
+          <div className="vh-spec-grid">
+            {specs.map((sp, idx) => (
+              <div key={`${sp.name}-${idx}`} className="vh-spec-tile" data-status={sp.status || 'info'}>
+                <div className="vh-spec-name">
+                  <span>{sp.name}</span>
+                  <span className={statusPillClass(sp.status)}>{statusLabel(sp.status)}</span>
+                </div>
+                <div className="vh-spec-val">{sp.measured}</div>
+                <div className="vh-spec-meta">
+                  <span>{sp.target ? `${t.cardSpecTarget}: ${sp.target}` : ''}</span>
+                  <span>{sp.margin ? `${t.cardSpecMargin}: ${sp.margin}` : ''}</span>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {tables.map((tbl, tIdx) => {
+          const cols = Array.isArray(tbl.columns) ? tbl.columns : [];
+          const rows = Array.isArray(tbl.rows) ? tbl.rows : [];
+          const focusCol = typeof tbl.focus_column === 'number' ? tbl.focus_column : -1;
+          return (
+            <div key={`${tbl.title}-${tIdx}`} className="vh-card-table-wrap">
+              <div className="vh-row">
+                <strong style={{ fontSize: 12 }}>{tbl.title}</strong>
+                {canFocus && focusCol >= 0 && (
+                  <span className="vh-hint">{t.cardClickDeviceHint}</span>
+                )}
+              </div>
+              <div className="vh-card-table-scroll">
+                <table className="vh-card-table">
+                  <thead>
+                    <tr>
+                      {cols.map((col, cIdx) => (
+                        <th key={cIdx}>{col}</th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {rows.map((row, rIdx) => {
+                      const cells = Array.isArray(row) ? row : row?.cells || [];
+                      const rStatus = Array.isArray(row) ? '' : row?.status || '';
+                      return (
+                        <tr key={rIdx} data-status={rStatus}>
+                          {cells.map((val, cIdx) => {
+                            const text = String(val ?? '—');
+                            const clickable = canFocus && focusCol === cIdx && text && text !== '—';
+                            return (
+                              <td key={cIdx}>
+                                {clickable ? (
+                                  <button
+                                    type="button"
+                                    className="vh-inst-link"
+                                    disabled={Boolean(focusBusy)}
+                                    onClick={() => handleFocus(text)}
+                                  >
+                                    {focusBusy === text ? `${text}...` : text}
+                                  </button>
+                                ) : (
+                                  text
+                                )}
+                              </td>
+                            );
+                          })}
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          );
+        })}
+
+        {notes.length > 0 && (
+          <div className="vh-card-notes">
+            <strong>{t.cardNotesTitle}</strong>
+            <ul>
+              {notes.map((n, idx) => (
+                <li key={idx}>{n}</li>
+              ))}
+            </ul>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** Auto-pushed PNG / Review Card / Interactive Wave / Friendly Starter Stage */
+function ArtifactViewport({ sessionId, store, frame, defaultFocus, onFocused }) {
   const { lang, t } = useMemo(() => getTranslator(), []);
   const [imgData, setImgData] = useState(null);
   const [zoom, setZoom] = useState('fit');
@@ -1624,6 +1823,18 @@ function ArtifactViewport({ sessionId, store, frame }) {
     );
   }
 
+  if (frame.kind === 'review.card' && frame.card) {
+    return (
+      <ReviewCardViewport
+        sessionId={sessionId}
+        store={store}
+        card={frame.card}
+        defaultFocus={defaultFocus}
+        onFocused={onFocused}
+      />
+    );
+  }
+
   if (waveSpec && (frame.kind === 'snap.wave' || preferInteractive)) {
     return (
       <InteractiveWaveViewport
@@ -1649,7 +1860,9 @@ function ArtifactViewport({ sessionId, store, frame }) {
                 ? lang === 'zh' ? '波形图' : 'Wave'
                 : frame.subkind === 'layout'
                   ? lang === 'zh' ? '版图' : 'Layout'
-                  : lang === 'zh' ? '切图' : 'Snap'}
+                  : frame.subkind === 'schematic'
+                    ? t.badgeSchematic
+                    : lang === 'zh' ? '切图' : 'Snap'}
             </span>
             <span className="vh-value">{friendlyFrameTitle(frame, lang)}</span>
             {frame.caption && frame.caption !== 'Local .vh_cache snapshot' && (
@@ -1763,9 +1976,11 @@ function LiveStageCore({ sessionId, store, visible, variant = 'sidebar', bindRef
   const frames = state.frames || [];
   const activeProfileEntry = (state.profiles || []).find((p) => p.profile === state.profile) || null;
 
-  // Only keep real viewable charts & snapshots (waveforms / layout views), deduplicated.
+  // Keep real viewable charts, schematics, layouts, and structured Review Cards, deduplicated.
   const artifactFrames = useMemo(() => {
-    const raw = frames.filter((f) => f.kind === 'artifact' || f.kind === 'snap.wave');
+    const raw = frames.filter(
+      (f) => f.kind === 'artifact' || f.kind === 'snap.wave' || f.kind === 'review.card',
+    );
     const seenWaveKeys = new Set();
     // Prefer artifact frames carrying waveSpec (supports both interactive + PNG toggle)
     for (const f of raw) {
@@ -1921,7 +2136,10 @@ function LiveStageCore({ sessionId, store, visible, variant = 'sidebar', bindRef
   };
 
   const scrubbingArtifact = Boolean(
-    selectedFrameId && (selectedFrame?.kind === 'artifact' || selectedFrame?.kind === 'snap.wave'),
+    selectedFrameId &&
+      (selectedFrame?.kind === 'artifact' ||
+        selectedFrame?.kind === 'snap.wave' ||
+        selectedFrame?.kind === 'review.card'),
   );
   const showVnc =
     !detached &&
@@ -2241,7 +2459,16 @@ function LiveStageCore({ sessionId, store, visible, variant = 'sidebar', bindRef
             )}
           </div>
         ) : (
-          <ArtifactViewport sessionId={sessionId} store={store} frame={selectedFrame} />
+          <ArtifactViewport
+            sessionId={sessionId}
+            store={store}
+            frame={selectedFrame}
+            defaultFocus={status?.focus}
+            onFocused={() => {
+              setSelectedFrameId(null);
+              void store.setStageMode(sessionId, 'virtuoso');
+            }}
+          />
         )}
       </div>
 
@@ -2262,7 +2489,7 @@ function LiveStageCore({ sessionId, store, visible, variant = 'sidebar', bindRef
               <span>{t.timelineLive}</span>
             </button>
           )}
-          {artifactFrames.slice(-10).map((frame) => {
+          {artifactFrames.slice(-24).map((frame) => {
             const title = friendlyFrameTitle(frame, lang);
             const active = !showVnc && selectedFrame?.id === frame.id;
             return (
@@ -2279,6 +2506,7 @@ function LiveStageCore({ sessionId, store, visible, variant = 'sidebar', bindRef
                   }
                 }}
               >
+                {frame.pinned && <span aria-hidden="true">★</span>}
                 <span>{title}</span>
               </button>
             );

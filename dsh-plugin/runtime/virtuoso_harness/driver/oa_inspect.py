@@ -2,10 +2,13 @@
 
 from fnmatch import fnmatchcase
 
+from pathlib import Path
+
 from virtuoso_bridge.virtuoso.ops import q
 
 from ..core.protocol import HarnessError
 from .bridge_adapter import call as vh_call
+from .oa_netlist import export_netlist
 
 
 def _rows(fields, values):
@@ -23,7 +26,7 @@ def _box_overlaps(a, b):
         return True
 
 
-def inspect_oa(bridge, method: str, params: dict) -> dict:
+def inspect_oa(bridge, method: str, params: dict, *, work_dir: Path | None = None) -> dict:
     def call(name, *args):
         literals = [q(arg) if isinstance(arg, str) else ("t" if arg else "nil") for arg in args]
         return bridge.execute(f"{name}({' '.join(literals)})")
@@ -35,6 +38,22 @@ def inspect_oa(bridge, method: str, params: dict) -> dict:
         rows = _rows("name views", call("vhCells", lib))
         return {"cells": [c for c in rows if fnmatchcase(c["name"], params.get("filter", "*"))]}
     cell = params["cell"]
+    if method == "inspect.netlist":
+        view = params.get("view") or "schematic"
+        base = work_dir or Path.cwd()
+        out_raw = params.get("out")
+        chk_raw = params.get("check_against")
+        out_path = (base / Path(out_raw).expanduser()).resolve() if out_raw else None
+        chk_path = (base / Path(chk_raw).expanduser()).resolve() if chk_raw else None
+        return export_netlist(
+            bridge,
+            lib,
+            cell,
+            view,
+            subckt=bool(params.get("subckt", True)),
+            out_path=out_path,
+            check_against=chk_path,
+        )
     if method == "inspect.cdf":
         inst = params.get("inst")
         values = call("vhCDF", lib, cell, inst, params.get("all"))

@@ -23,9 +23,11 @@ function vhStateRoot() {
 }
 
 const execFileAsync = promisify(execFile);
-const MAX_FRAMES = 40;
+const MAX_FRAMES = 120;
 const MAX_PNG_BYTES = 16 * 1024 * 1024;
+const MAX_CARD_BYTES = 512 * 1024;
 const POLL_INTERVAL_MS = 2500;
+const HOST_SERVICE_SYMBOL = Symbol.for('virtuoso-harness.activeHostService');
 const PLUGIN_DIR = dirname(fileURLToPath(import.meta.url));
 export const BUNDLED_BIN_DIR = join(PLUGIN_DIR, 'bin');
 export const BUNDLED_RUNTIME_DIR = join(PLUGIN_DIR, 'runtime');
@@ -326,17 +328,29 @@ export class VirtuosoHostService {
     } else {
       state.frames.push(frame);
       if (state.frames.length > MAX_FRAMES) {
-        state.frames.splice(0, state.frames.length - MAX_FRAMES);
+        // Prefer evicting oldest unpinned frames so explicitly pushed snapshots & Review Cards stay visible.
+        let overflow = state.frames.length - MAX_FRAMES;
+        for (let i = 0; i < state.frames.length && overflow > 0; ) {
+          if (!state.frames[i]?.pinned) {
+            state.frames.splice(i, 1);
+            overflow -= 1;
+          } else {
+            i += 1;
+          }
+        }
+        if (overflow > 0) {
+          state.frames.splice(0, overflow);
+        }
       }
     }
-    if (frame.kind === 'artifact') {
+    if (frame.kind === 'artifact' || frame.kind === 'review.card') {
       state.activeStageKind = 'artifact';
     } else if (frame.kind === 'focus' || frame.kind === 'edit' || frame.kind === 'fork' || frame.kind === 'mode') {
       state.activeStageKind = 'virtuoso';
     }
   }
 
-  registerLocalArtifact(sessionId, filePath, { title, caption, kind = 'snap', metadata = {} } = {}) {
+  registerLocalArtifact(sessionId, filePath, { title, caption, kind = 'snap', pin = true, metadata = {} } = {}) {
     const state = this._session(sessionId);
     const abs = resolve(filePath);
     if (extname(abs).toLowerCase() !== '.png' || !existsSync(abs)) {
@@ -353,6 +367,7 @@ export class VirtuosoHostService {
       ts: stat.mtimeMs / 1000,
       kind: 'artifact',
       subkind: kind,
+      pinned: Boolean(pin),
       title: title || basename(abs),
       caption: caption || '',
       artifactId: id,
@@ -361,6 +376,39 @@ export class VirtuosoHostService {
     });
     this._notify(state.sessionId);
     return { artifactId: id, path: abs, bytes: stat.size };
+  }
+
+  registerReviewCard(sessionId, card, { pin = true } = {}) {
+    const state = this._session(sessionId);
+    if (!card || typeof card !== 'object') {
+      throw new Error('Review card payload must be an object');
+    }
+    const title = String(card.title || 'Design Review').trim();
+    const id = artifactIdFor(`card:${title}:${Date.now()}:${Math.random()}`);
+    const frameId = `card-${id}`;
+    this._pushFrame(state, {
+      id: frameId,
+      ts: Date.now() / 1000,
+      kind: 'review.card',
+      subkind: 'card',
+      pinned: Boolean(pin),
+      title,
+      caption: String(card.subtitle || card.summary || ''),
+      card: {
+        title,
+        subtitle: String(card.subtitle || ''),
+        status: String(card.status || 'info'),
+        summary: String(card.summary || ''),
+        specs: Array.isArray(card.specs) ? card.specs : [],
+        tables: Array.isArray(card.tables) ? card.tables : [],
+        notes: Array.isArray(card.notes) ? card.notes : [],
+        ...(card.focus_lib ? { focus_lib: String(card.focus_lib) } : {}),
+        ...(card.focus_cell ? { focus_cell: String(card.focus_cell) } : {}),
+        ...(card.focus_view ? { focus_view: String(card.focus_view) } : {}),
+      },
+    });
+    this._notify(state.sessionId);
+    return { cardId: frameId, title };
   }
 
   readArtifact(sessionId, artifactId) {
@@ -387,8 +435,12 @@ export class VirtuosoHostService {
     if (!existsSync(cacheDir)) return false;
     let changed = false;
     try {
-      const files = readdirSync(cacheDir)
-        .filter((name) => name.toLowerCase().endsWith('.png'))
+      const entries = readdirSync(cacheDir);
+      const files = entries
+        .filter((name) => {
+          const low = name.toLowerCase();
+          return low.endsWith('.png') || low.endsWith('.card.json');
+        })
         .map((name) => {
           const full = join(cacheDir, name);
           try {
@@ -400,20 +452,48 @@ export class VirtuosoHostService {
         })
         .filter(Boolean)
         .sort((a, b) => a.mtimeMs - b.mtimeMs)
-        .slice(-16);
+        .slice(-32);
 
       for (const item of files) {
         const prev = state.seenCacheFiles.get(item.full);
         if (prev === item.mtimeMs) continue;
         state.seenCacheFiles.set(item.full, item.mtimeMs);
+        if (item.name.toLowerCase().endsWith('.card.json')) {
+          if (item.size > MAX_CARD_BYTES) continue;
+          try {
+            const card = JSON.parse(readFileSync(item.full, 'utf8'));
+            const id = artifactIdFor(`${item.full}:${item.mtimeMs}`);
+            this._pushFrame(state, {
+              id: `card-${id}`,
+              ts: item.mtimeMs / 1000,
+              kind: 'review.card',
+              subkind: 'card',
+              pinned: true,
+              title: String(card?.title || item.name),
+              caption: String(card?.subtitle || card?.summary || ''),
+              card,
+            });
+            changed = true;
+          } catch {
+            // ignore malformed card json
+          }
+          continue;
+        }
         if (item.size > MAX_PNG_BYTES) continue;
         const id = artifactIdFor(`${item.full}:${item.mtimeMs}`);
         this.artifacts.set(id, { path: item.full, sessionId: state.sessionId, mtimeMs: item.mtimeMs });
+        const low = item.name.toLowerCase();
         this._pushFrame(state, {
           id: `art-${id}`,
           ts: item.mtimeMs / 1000,
           kind: 'artifact',
-          subkind: item.name.includes('wave') ? 'wave' : item.name.includes('layout') ? 'layout' : 'snap',
+          subkind: low.includes('wave')
+            ? 'wave'
+            : low.includes('layout')
+              ? 'layout'
+              : low.includes('schem')
+                ? 'schematic'
+                : 'snap',
           title: item.name,
           caption: 'Local .vh_cache snapshot',
           artifactId: id,
@@ -523,6 +603,19 @@ export class VirtuosoHostService {
             : null;
         if (waveSpec) {
           state.lastWaveSpec = waveSpec;
+        }
+        if (ev.kind === 'review.card' && evData.card) {
+          this._pushFrame(state, {
+            id: `ev-${ev.seq}`,
+            ts: ev.ts || Date.now() / 1000,
+            kind: 'review.card',
+            subkind: 'card',
+            pinned: true,
+            title: evData.card.title || ev.summary || 'Design Review',
+            caption: evData.card.subtitle || evData.card.summary || '',
+            card: evData.card,
+          });
+          continue;
         }
         this._pushFrame(state, {
           id: `ev-${ev.seq}`,
@@ -880,11 +973,74 @@ export class VirtuosoHostService {
     return { lib: String(lib), cells: res.reply.data.cells || [] };
   }
 
-  async wsDiff(sessionId) {
+  async wsDiff(sessionId, { cell = '', cells = null, view = '', all = false } = {}) {
     const state = this._session(sessionId);
-    const res = await this._runVh(['--profile', state.profile, 'ws', 'diff'], { timeoutMs: 30000 });
+    const args = ['--profile', state.profile, 'ws', 'diff'];
+    const cellList = Array.isArray(cells) ? cells : cell ? [cell] : [];
+    for (const c of cellList) {
+      if (String(c || '').trim()) args.push('--cell', String(c).trim());
+    }
+    if (String(view || '').trim()) args.push('--view', String(view).trim());
+    if (all) args.push('--all');
+    const res = await this._runVh(args, { timeoutMs: 30000 });
     if (!res.reply.ok) {
       throw new Error(res.reply.error?.message || 'Failed to inspect draft changes');
+    }
+    return res.reply.data;
+  }
+
+  async wsBranches(sessionId) {
+    const state = this._session(sessionId);
+    const res = await this._runVh(['--profile', state.profile, 'ws', 'branches'], { timeoutMs: 20000 });
+    if (!res.reply.ok) {
+      throw new Error(res.reply.error?.message || 'Failed to list Scratch branches');
+    }
+    return res.reply.data;
+  }
+
+  async wsBranch(sessionId, { name, from = '', note = '', stay = false } = {}) {
+    const state = this._session(sessionId);
+    const clean = String(name || '').trim();
+    if (!clean) throw new Error('Branch name is required');
+    const args = ['--profile', state.profile, 'ws', 'branch', clean];
+    if (String(from || '').trim()) args.push('--from', String(from).trim());
+    if (String(note || '').trim()) args.push('--note', String(note).trim());
+    if (stay) args.push('--stay');
+    const res = await this._runVh(args, { timeoutMs: 45000 });
+    if (!res.reply.ok) {
+      throw new Error(res.reply.error?.message || `Failed to create branch ${clean}`);
+    }
+    const snap = await this.refreshSession(sessionId);
+    this._notify(state.sessionId);
+    return { branch: res.reply.data, state: snap };
+  }
+
+  async wsSwitch(sessionId, name) {
+    const state = this._session(sessionId);
+    const clean = String(name || '').trim();
+    if (!clean) throw new Error('Branch name is required');
+    const res = await this._runVh(['--profile', state.profile, 'ws', 'switch', clean], {
+      timeoutMs: 45000,
+    });
+    if (!res.reply.ok) {
+      throw new Error(res.reply.error?.message || `Failed to switch to branch ${clean}`);
+    }
+    const snap = await this.refreshSession(sessionId);
+    this._notify(state.sessionId);
+    return { switched: res.reply.data, state: snap };
+  }
+
+  async wsCompare(sessionId, { branchA, branchB, cell = '', view = '' } = {}) {
+    const state = this._session(sessionId);
+    const a = String(branchA || '').trim();
+    const b = String(branchB || '').trim();
+    if (!a || !b) throw new Error('branchA and branchB are required');
+    const args = ['--profile', state.profile, 'ws', 'compare', a, b];
+    if (String(cell || '').trim()) args.push('--cell', String(cell).trim());
+    if (String(view || '').trim()) args.push('--view', String(view).trim());
+    const res = await this._runVh(args, { timeoutMs: 30000 });
+    if (!res.reply.ok) {
+      throw new Error(res.reply.error?.message || `Failed to compare ${a} vs ${b}`);
     }
     return res.reply.data;
   }
@@ -927,9 +1083,16 @@ export class VirtuosoHostService {
     return { restored: res.reply.data, state: snap };
   }
 
-  async wsCommit(sessionId, { force = false } = {}) {
+  async wsCommit(sessionId, { force = false, cells = null, view = '', keep = false } = {}) {
     const state = this._session(sessionId);
     const args = ['--profile', state.profile, 'ws', 'commit'];
+    if (Array.isArray(cells)) {
+      for (const c of cells) {
+        if (String(c || '').trim()) args.push('--cell', String(c).trim());
+      }
+    }
+    if (String(view || '').trim()) args.push('--view', String(view).trim());
+    if (keep) args.push('--keep');
     if (force) args.push('--force');
     const res = await this._runVh(args, { timeoutMs: 60000 });
     if (!res.reply.ok) {
@@ -1255,8 +1418,18 @@ let activeHostService = null;
 
 export function setActiveHostService(service) {
   activeHostService = service;
+  try {
+    globalThis[HOST_SERVICE_SYMBOL] = service;
+  } catch {
+    // ignore
+  }
 }
 
 export function getActiveHostService() {
-  return activeHostService;
+  if (activeHostService) return activeHostService;
+  try {
+    return globalThis[HOST_SERVICE_SYMBOL] || null;
+  } catch {
+    return null;
+  }
 }

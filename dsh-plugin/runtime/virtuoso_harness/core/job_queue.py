@@ -65,10 +65,20 @@ def _worker(directory, runtime, slots, command):
 
 
 class JobQueue:
-    methods = {"sim.run", "sim.status", "sim.list", "sim.op", "sim.query", "sim.eval", "snap.wave"}
+    methods = {
+        "sim.run",
+        "sim.status",
+        "sim.list",
+        "sim.op",
+        "sim.query",
+        "sim.eval",
+        "sim.scorecard",
+        "sim.sweep",
+        "snap.wave",
+    }
 
     def __init__(self, work_dir, state, runtime):
-        self.work_dir, self.root, self.runtime = work_dir, state / "runs", runtime
+        self.work_dir, self.state, self.root, self.runtime = work_dir, state, state / "runs", runtime
 
     def submit(self, input, detach=True, args=(), engine="auto"):
         source = (self.work_dir / Path(input).expanduser()).resolve()
@@ -147,6 +157,50 @@ class JobQueue:
         try:
             if method == "sim.run":
                 return self.submit(**params)
+            if method == "sim.sweep":
+                from ..oob import scorecard
+
+                return scorecard.run_sweep(
+                    self,
+                    self.work_dir,
+                    self.state,
+                    input_file=params["input"],
+                    param_specs=params.get("param"),
+                    corners=params.get("corners"),
+                    temps=params.get("temps"),
+                    ac_signal=params.get("ac_signal"),
+                    tran_signal=params.get("tran_signal"),
+                    spec=params.get("spec"),
+                    vds_margin=float(params.get("vds_margin", 0.04)),
+                    max_runs=int(params.get("max_runs", 16)),
+                    wait=bool(params.get("wait", True)),
+                    timeout=float(params.get("timeout", 180.0)),
+                )
+            if method == "sim.scorecard":
+                from ..oob import scorecard
+
+                out_card_raw = params.get("out_card")
+                out_card = (
+                    (self.work_dir / Path(out_card_raw).expanduser()).resolve()
+                    if out_card_raw
+                    else None
+                )
+                return scorecard.build_scorecard(
+                    self,
+                    run_id=params["run_id"],
+                    ac_run=params.get("ac_run"),
+                    ac_signal=params.get("ac_signal"),
+                    tran_run=params.get("tran_run"),
+                    tran_signal=params.get("tran_signal"),
+                    op_runs=params.get("op_runs"),
+                    spec=params.get("spec"),
+                    vds_margin=float(params.get("vds_margin", 0.04)),
+                    title=params.get("title"),
+                    focus_lib=params.get("focus_lib"),
+                    focus_cell=params.get("focus_cell"),
+                    focus_view=params.get("focus_view"),
+                    out_card=out_card,
+                )
             status = self.status(params["run_id"])
             if method == "sim.status":
                 return status

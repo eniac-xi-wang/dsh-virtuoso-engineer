@@ -241,6 +241,8 @@ def invoke(profile: str, method: str, params: dict, work_dir: str | None = None)
         client.timeout = 90 + max(0, params.get("timeout", 30))
         if method == "snap.layout":
             client.timeout += 90  # XStream runs after the OA lookup.
+        elif method == "sim.sweep":
+            client.timeout = max(client.timeout, 60 + max(0, float(params.get("timeout", 180))))
         return client.call(method, params)
     except HarnessError as exc:
         return response(method, start, error=exc)

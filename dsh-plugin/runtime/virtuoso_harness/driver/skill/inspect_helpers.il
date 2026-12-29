@@ -192,22 +192,48 @@ procedure(vhConvert(p raw)
   )
 )
 
-; CDF normalizes numeric strings on assignment, e.g. "2000" to "2K".
-; Keep expressions literal and let Cadence interpret engineering suffixes.
-procedure(vhAssignedValue(p requested)
-  let((number)
-    unless(equal(p~>value requested) ||
-        (p~>parseAsNumber && stringp(requested) && stringp(p~>value)
-          && numberp(number = car(errset(cdfParseFloatString(requested) nil)))
-          && equal(number car(errset(cdfParseFloatString(p~>value) nil))))
-      vhFail("E_CDF_VERIFY" sprintf(nil "CDF rejected %s = %L" p~>name requested)))
-    p~>value
+; Numeric equivalence helper: accepts equivalent SI strings such as "72.0u" vs "72u"
+; or "0.7u" vs "700n" (relative tolerance 1e-5) as well as literal equality.
+procedure(vhParseNum(val)
+  let((n)
+    cond(
+      (numberp(val) float(val))
+      (stringp(val)
+        n = car(errset(cdfParseFloatString(val) nil))
+        when(numberp(n) float(n)))
+      (t nil))
   )
+)
+
+procedure(vhValuesMatch(a b)
+  let((na nb diff scale)
+    cond(
+      (equal(a b) t)
+      (t
+        na = vhParseNum(a)
+        nb = vhParseNum(b)
+        if(numberp(na) && numberp(nb) then
+          diff = abs(na - nb)
+          scale = max(abs(na) abs(nb))
+          diff <= max(1e-18 1e-5 * scale)
+        else
+          nil))
+    )
+  )
+)
+
+; CDF normalizes numeric strings on assignment, e.g. "2000" to "2K" or "72.0u" to "72u".
+; Accept numerically equivalent canonical strings returned by the PDK callback.
+procedure(vhAssignedValue(p requested)
+  unless(vhValuesMatch(p~>value requested)
+    vhFail("E_CDF_VERIFY" sprintf(nil "CDF rejected %s = %L (returned %L)"
+      p~>name requested p~>value)))
+  p~>value
 )
 
 ; The callback expects these three dynamic bindings just as in the CDF form.
 procedure(vhChange(cv name param raw)
-  let((inst cellCDF instCDF saved p before value cb cdfgData cdfgForm)
+  let((inst cellCDF instCDF saved p before value finalVal cb cdfgData cdfgForm)
     inst = dbFindAnyInstByName(cv name)
     unless(inst vhFail("E_CDF_VERIFY" strcat("Instance not found: " name)))
     instCDF = cdfGetInstCDF(inst)
@@ -229,16 +255,39 @@ procedure(vhChange(cv name param raw)
         cb = p~>callback
         when(cb && cb != "" && !errset(evalstring(cb) nil)
           vhFail("E_CDF_VERIFY" sprintf(nil "CDF callback failed for %s/%s" name param)))
-        unless(equal(p~>value value)
+        unless(vhValuesMatch(p~>value value)
           vhFail("E_CDF_VERIFY" sprintf(nil "%s/%s requested %L, CDF returned %L"
-            name param value p~>value)))
+            name param raw p~>value)))
+        finalVal = p~>value
         unless(errset(cdfUpdateInstParam(inst) nil)
           vhFail("E_CDF_VERIFY" sprintf(nil "cdfUpdateInstParam failed for %s/%s: %L"
             name param errset.errset)))
       )
       foreach(pair saved car(pair)~>value = cadr(pair))
     )
-    list(name param before value cb && cb != "")
+    list(name param before finalVal cb && cb != "")
+  )
+)
+
+; Apply a list of (param rawValue) updates on one instance, collecting ALL mismatches.
+procedure(vhApplyParams(cv name pairs)
+  let((errors results msg res savedIssue)
+    foreach(pair pairs
+      savedIssue = vhIssue
+      vhIssue = nil
+      res = errset(vhChange(cv name car(pair) cadr(pair)) nil)
+      if(res then
+        results = cons(car(res) results)
+        vhIssue = savedIssue
+      else
+        msg = if(vhIssue then cadr(vhIssue) else sprintf(nil "%L" errset.errset))
+        vhIssue = savedIssue
+        errors = cons(msg errors)))
+    when(errors
+      vhFail("E_CDF_VERIFY"
+        sprintf(nil "%d parameter error(s) on %s: %s"
+          length(errors) name buildString(reverse(errors) "; "))))
+    reverse(results)
   )
 )
 
@@ -257,8 +306,9 @@ procedure(vhVerify(cv expected)
       i = dbFindAnyInstByName(cv car(row))
       p = when(i get(cdfGetInstCDF(i) cadr(row)))
       prop = when(i dbFindProp(i cadr(row)))
-      unless(p && equal(p~>value cadddr(row))
-        vhFail("E_CDF_VERIFY" sprintf(nil "CDF readback mismatch for %s/%s" car(row) cadr(row))))
+      unless(p && vhValuesMatch(p~>value cadddr(row))
+        vhFail("E_CDF_VERIFY" sprintf(nil "CDF readback mismatch for %s/%s (expected %L, got %L)"
+          car(row) cadr(row) cadddr(row) when(p p~>value))))
       list(car(row) cadr(row) caddr(row) cadddr(row) p~>value prop~>value nth(4 row))
     )
   )
@@ -281,11 +331,27 @@ procedure(vhRelease(cv)
 )
 
 procedure(vhEditView(lib cell view changes)
-  let((cv expected pending actual)
+  let((cv expected pending actual errors res savedIssue msg)
+    vhAssertClosed(lib cell view)
     cv = vhWritable(lib cell view)
     unwindProtect(
       progn(
-        expected = foreach(mapcar ch changes vhChange(cv car(ch) cadr(ch) caddr(ch)))
+        foreach(ch changes
+          savedIssue = vhIssue
+          vhIssue = nil
+          res = errset(vhChange(cv car(ch) cadr(ch) caddr(ch)) nil)
+          if(res then
+            expected = cons(car(res) expected)
+            vhIssue = savedIssue
+          else
+            msg = if(vhIssue then cadr(vhIssue) else sprintf(nil "%L" errset.errset))
+            vhIssue = savedIssue
+            errors = cons(msg errors)))
+        when(errors
+          vhFail("E_CDF_VERIFY"
+            sprintf(nil "%d parameter error(s) in %s/%s: %s"
+              length(errors) cell view buildString(reverse(errors) "; "))))
+        expected = reverse(expected)
         vhCheck(cv)
         pending = vhVerify(cv expected)
         vhWritten = t
@@ -384,21 +450,23 @@ procedure(vhScratchDirty(lib)
 )
 
 procedure(vhCloseReadOnly(lib cell view)
-  let((cv)
+  let((cv allowNonHuman)
+    allowNonHuman = !boundp('vhControlMode) || vhControlMode != "human"
     when(vhGuiActive()
       foreach(w vhGraphicWindows()
         cv = car(errset(geGetEditCellView(w) nil))
         when(cv && cv~>libName == lib && cv~>cellName == cell && cv~>viewName == view
             && !dbIsCellViewModified(cv)
-            && (cv~>mode == "r" || vhControlMode != "human")
+            && (cv~>mode == "r" || allowNonHuman)
           vhSavedBBox = car(errset(hiGetAbsWindowScreenBBox(w) nil))
           when(w == vhPreviewWin vhPreviewWin = nil)
           errset(hiCloseWindow(w) nil))))
     foreach(open dbGetOpenCellViews()
       when(open~>libName == lib && open~>cellName == cell && open~>viewName == view
           && !dbIsCellViewModified(open)
-          && (open~>mode == "r" || vhControlMode != "human")
+          && (open~>mode == "r" || allowNonHuman)
         errset(dbClose(open) nil)))
+    t
   )
 )
 
@@ -761,6 +829,7 @@ procedure(vhCreateLib(name dir techLib seedCell)
 
 procedure(vhCreateCell(lib cell view viewType)
   let((cv vt)
+    vhAssertClosed(lib cell view)
     vt = cond(
       (stringp(viewType) && viewType != "" viewType)
       (view == "layout" "maskLayout")
@@ -777,6 +846,28 @@ procedure(vhCreateCell(lib cell view viewType)
   )
 )
 
+procedure(vhDeleteView(lib cell view)
+  let((obj)
+    vhAssertClosed(lib cell view)
+    obj = ddGetObj(lib cell view)
+    unless(obj vhFail("E_SANDBOX" sprintf(nil "View not found: %s/%s/%s" lib cell view)))
+    unless(ddDeleteObj(obj)
+      vhFail("E_SANDBOX" sprintf(nil "Cannot delete view %s/%s/%s" lib cell view)))
+    list(lib cell view t)
+  )
+)
+
+procedure(vhReplaceView(lib cell view viewType)
+  let((obj)
+    vhAssertClosed(lib cell view)
+    obj = ddGetObj(lib cell view)
+    when(obj
+      unless(ddDeleteObj(obj)
+        vhFail("E_SANDBOX" sprintf(nil "Cannot replace existing view %s/%s/%s" lib cell view))))
+    vhCreateCell(lib cell view viewType)
+  )
+)
+
 procedure(vhApplyOps(lib cell view script)
   let((cv res)
     vhAssertClosed(lib cell view)
@@ -790,5 +881,756 @@ procedure(vhApplyOps(lib cell view script)
         list(lib cell view dbGetCellViewCounter(cv) car(res))
       )
       vhRelease(cv))
+  )
+)
+
+; ---- P0.2 Local OA editing primitives ----
+procedure(vhMoveInst(cv name xy orient)
+  let((inst)
+    inst = dbFindAnyInstByName(cv name)
+    unless(inst vhFail("E_SANDBOX" sprintf(nil "Instance not found: %s" name)))
+    when(xy inst~>xy = xy)
+    when(orient && orient != "" inst~>orient = orient)
+    list(inst~>name inst~>xy inst~>orient)
+  )
+)
+
+procedure(vhMoveInstDelta(cv name dx dy orient)
+  let((inst cur)
+    inst = dbFindAnyInstByName(cv name)
+    unless(inst vhFail("E_SANDBOX" sprintf(nil "Instance not found: %s" name)))
+    cur = inst~>xy
+    inst~>xy = list(car(cur) + float(dx) cadr(cur) + float(dy))
+    when(orient && orient != "" inst~>orient = orient)
+    list(inst~>name inst~>xy inst~>orient)
+  )
+)
+
+procedure(vhCopyInst(cv srcName dstName xy orient)
+  let((inst copied cur dx dy rot)
+    inst = dbFindAnyInstByName(cv srcName)
+    unless(inst vhFail("E_SANDBOX" sprintf(nil "Source instance not found: %s" srcName)))
+    when(dbFindAnyInstByName(cv dstName)
+      vhFail("E_SANDBOX" sprintf(nil "Destination instance already exists: %s" dstName)))
+    cur = inst~>xy
+    dx = if(xy then float(car(xy)) - float(car(cur)) else 0.0)
+    dy = if(xy then float(cadr(xy)) - float(cadr(cur)) else 0.0)
+    rot = "R0"
+    copied = dbCopyFig(inst cv list(list(dx dy) rot 1.0))
+    unless(copied vhFail("E_SKILL" sprintf(nil "dbCopyFig failed for %s" srcName)))
+    copied~>name = dstName
+    when(xy copied~>xy = xy)
+    when(orient && orient != "" copied~>orient = orient)
+    list(copied~>name copied~>xy copied~>orient)
+  )
+)
+
+procedure(vhDeleteInsts(cv names)
+  let((deleted missing inst)
+    foreach(n names
+      inst = dbFindAnyInstByName(cv n)
+      if(inst then
+        dbDeleteObject(inst)
+        deleted = cons(n deleted)
+      else
+        missing = cons(n missing)))
+    when(missing && !deleted
+      vhFail("E_SANDBOX" sprintf(nil "Instances not found: %L" reverse(missing))))
+    list(reverse(deleted) reverse(missing))
+  )
+)
+
+procedure(vhMoveGroup(cv names dx dy)
+  let((moved inst cur)
+    foreach(n names
+      inst = dbFindAnyInstByName(cv n)
+      unless(inst vhFail("E_SANDBOX" sprintf(nil "Group instance not found: %s" n)))
+      cur = inst~>xy
+      inst~>xy = list(float(car(cur)) + float(dx) float(cadr(cur)) + float(dy))
+      moved = cons(list(inst~>name inst~>xy) moved))
+    reverse(moved)
+  )
+)
+
+procedure(vhCopyGroup(cv names dx dy prefix)
+  let((created inst copied dstName)
+    foreach(n names
+      inst = dbFindAnyInstByName(cv n)
+      unless(inst vhFail("E_SANDBOX" sprintf(nil "Group instance not found: %s" n)))
+      dstName = strcat(prefix n)
+      when(dbFindAnyInstByName(cv dstName)
+        vhFail("E_SANDBOX" sprintf(nil "Destination instance already exists: %s" dstName)))
+      copied = dbCopyFig(inst cv list(list(float(dx) float(dy)) "R0" 1.0))
+      unless(copied vhFail("E_SKILL" sprintf(nil "dbCopyFig failed for %s" n)))
+      copied~>name = dstName
+      created = cons(list(copied~>name copied~>xy) created))
+    reverse(created)
+  )
+)
+
+procedure(vhBoxOverlaps(b1 b2)
+  let((ax0 ay0 ax1 ay1 bx0 by0 bx1 by1)
+    if(!b1 || !b2 then t
+    else
+      ax0 = float(caar(b1))  ay0 = float(cadar(b1))
+      ax1 = float(caadr(b1)) ay1 = float(cadadr(b1))
+      bx0 = float(car(b2))   by0 = float(cadr(b2))
+      bx1 = float(caddr(b2)) by1 = float(cadddr(b2))
+      !(ax1 < bx0 || ax0 > bx1 || ay1 < by0 || ay0 > by1))
+  )
+)
+
+procedure(vhDeleteShapes(cv layer purpose bbox includeVias)
+  let((count victims)
+    count = 0
+    foreach(sh cv~>shapes
+      when((!layer || layer == "" || sh~>layerName == layer)
+          && (!purpose || purpose == "" || sh~>purpose == purpose)
+          && (!bbox || vhBoxOverlaps(sh~>bBox bbox))
+        victims = cons(sh victims)))
+    foreach(sh victims
+      when(dbValidP(sh)
+        dbDeleteObject(sh)
+        count = count + 1))
+    when(includeVias
+      victims = nil
+      foreach(v cv~>vias
+        when(!bbox || vhBoxOverlaps(v~>bBox bbox)
+          victims = cons(v victims)))
+      foreach(v victims
+        when(dbValidP(v)
+          dbDeleteObject(v)
+          count = count + 1)))
+    count
+  )
+)
+
+procedure(vhSetDisplay(lib cell view showParams showTermLabels)
+  let((win)
+    win = vhFindWin(lib cell view)
+    when(vhValidWin(win)
+      when(showParams != "keep"
+        errset(win~>instLabelDisplay = if(showParams then "all" else "none") nil))
+      when(showTermLabels != "keep"
+        errset(win~>termLabelDisplay = if(showTermLabels then t else nil) nil))
+      errset(hiRedraw(win) nil))
+    list(lib cell view showParams showTermLabels vhValidWin(win))
+  )
+)
+
+; ---- P0.3 Native OA Schematic -> Spectre Netlist data extraction ----
+procedure(vhExtractSimInfo(inst)
+  let((cdf baseCdf si pm pairs cur)
+    cdf = car(errset(cdfGetInstCDF(inst) nil))
+    si = when(cdf cdf~>simInfo->spectre)
+    unless(si
+      baseCdf = car(errset(cdfGetBaseCellCDF(ddGetObj(inst~>libName inst~>cellName)) nil))
+      si = when(baseCdf baseCdf~>simInfo->spectre))
+    when(si
+      pm = si->propMapping
+      when(listp(pm) && car(pm) == nil
+        cur = cdr(pm)
+        while(cur && cdr(cur)
+          pairs = cons(list(sprintf(nil "%s" car(cur)) sprintf(nil "%s" cadr(cur))) pairs)
+          cur = cddr(cur)))
+      list(
+        when(si->componentName sprintf(nil "%s" si->componentName))
+        foreach(mapcar tname si->termOrder sprintf(nil "%s" tname))
+        foreach(mapcar pname si->instParameters sprintf(nil "%s" pname))
+        reverse(pairs)
+        foreach(mapcar opname si->otherParameters sprintf(nil "%s" opname))
+      ))
+  )
+)
+
+procedure(vhIsLeafMaster(lib cell)
+  let((hasSch)
+    cond(
+      (member(lib '("analogLib" "basic" "functional" "rfLib" "ahdlLib" "sample")) t)
+      (t
+        hasSch = ddGetObj(lib cell "schematic")
+        !hasSch))
+  )
+)
+
+procedure(vhCollectNetlistCell(lib cell view visited cells)
+  let((key cv terms nets instRows subQueue)
+    key = sprintf(nil "%s/%s/%s" lib cell view)
+    unless(visited[key]
+      visited[key] = t
+      cv = vhOpenRead(lib cell view)
+      unwindProtect(
+        progn(
+          terms = foreach(mapcar term cv~>terminals
+            list(term~>name term~>direction term~>net~>name))
+          nets = foreach(mapcar n cv~>nets
+            list(n~>name n~>sigType n~>isGlobal))
+          foreach(i cv~>instances
+            let((ilib icell iview isSub itPairs si cdf cdfRows propRows)
+              ilib = i~>libName
+              icell = i~>cellName
+              iview = i~>viewName
+              isSub = !vhIsLeafMaster(ilib icell)
+              when(isSub
+                subQueue = cons(list(ilib icell "schematic") subQueue))
+              itPairs = foreach(mapcar it i~>instTerms
+                list(it~>name it~>net~>name))
+              si = unless(isSub vhExtractSimInfo(i))
+              cdf = car(errset(cdfGetInstCDF(i) nil))
+              when(cdf
+                foreach(p cdf~>parameters
+                  when(p~>value != nil && p~>value != ""
+                    cdfRows = cons(list(p~>name p~>value p~>defValue) cdfRows))))
+              foreach(p i~>prop
+                when(p~>value != nil && p~>value != ""
+                  propRows = cons(list(p~>name p~>value) propRows)))
+              instRows = cons(
+                list(i~>name ilib icell iview isSub itPairs si reverse(cdfRows) reverse(propRows))
+                instRows)))
+          cells[key] = list(lib cell view terms nets reverse(instRows))
+        )
+        dbClose(cv))
+      foreach(sub reverse(subQueue)
+        vhCollectNetlistCell(car(sub) cadr(sub) caddr(sub) visited cells))
+    )
+  )
+)
+
+procedure(vhExportNetlistData(lib cell view)
+  let((visited cells out)
+    visited = makeTable("vhNlVis" nil)
+    cells = makeTable("vhNlCells" nil)
+    vhCollectNetlistCell(lib cell view visited cells)
+    foreach(k cells
+      out = cons(cells[k] out))
+    list(lib cell view out)
+  )
+)
+
+; ---- P1.1 Automatic Symbol Generation & Schematic Geometry Reader ----
+procedure(vhClassifyPinSide(name direction)
+  let((low)
+    low = lowerCase(name)
+    cond(
+      (rexMatchp("^(vdd|avdd|dvdd|vcc|vp|vpos|vsup)" low) "top")
+      (rexMatchp("^(vss|avss|dvss|gnd|vn|vneg|sub)" low) "bottom")
+      (direction == "input" "left")
+      (direction == "output" "right")
+      (rexMatchp("^(out|vout|vo|y[0-9]*|q[0-9]*|qb)" low) "right")
+      (rexMatchp("^(in|vin|vi|vb|ib|clk|en|rst|sel|a[0-9]*|b[0-9]*)" low) "left")
+      (t "left"))
+  )
+)
+
+procedure(vhCreateSymbol(lib cell @optional sourceView)
+  let((srcView schCv symCv terms leftPins rightPins topPins botPins
+       nLeft nRight nTop nBot bodyW bodyH halfW halfH
+       step pinStub x0 x1 y0 y1 net term pinFig pinRec
+       createdPins)
+    srcView = if(stringp(sourceView) && sourceView != "" then sourceView else "schematic")
+    vhAssertClosed(lib cell "symbol")
+    schCv = vhOpenRead(lib cell srcView)
+    unwindProtect(
+      terms = foreach(mapcar term schCv~>terminals
+        list(term~>name term~>direction))
+      dbClose(schCv))
+    foreach(item terms
+      let((side)
+        side = vhClassifyPinSide(car(item) cadr(item))
+        cond(
+          (side == "top" topPins = cons(item topPins))
+          (side == "bottom" botPins = cons(item botPins))
+          (side == "right" rightPins = cons(item rightPins))
+          (t leftPins = cons(item leftPins)))))
+    leftPins = reverse(leftPins)
+    rightPins = reverse(rightPins)
+    topPins = reverse(topPins)
+    botPins = reverse(botPins)
+    step = 0.25
+    pinStub = 0.25
+    nLeft = max(1 length(leftPins))
+    nRight = max(1 length(rightPins))
+    nTop = max(1 length(topPins))
+    nBot = max(1 length(botPins))
+    bodyH = max(1.0 (max(nLeft nRight) + 1) * step)
+    bodyW = max(1.5 (max(nTop nBot) + 1) * step + 0.75)
+    halfW = bodyW / 2.0
+    halfH = bodyH / 2.0
+    x0 = -halfW  x1 = halfW
+    y0 = -halfH  y1 = halfH
+
+    symCv = dbOpenCellViewByType(lib cell "symbol" "schematicSymbol" "w")
+    unless(symCv vhFail("E_SANDBOX" sprintf(nil "Cannot open %s/%s/symbol for writing" lib cell)))
+    unwindProtect(
+      progn(
+        ; Selection box + body rectangle
+        dbCreateRect(symCv list("instance" "drawing")
+          list(list(x0 - pinStub y0 - pinStub) list(x1 + pinStub y1 + pinStub)))
+        dbCreateRect(symCv list("device" "drawing")
+          list(list(x0 y0) list(x1 y1)))
+
+        ; Helper loop for left pins
+        let((idx py)
+          idx = 0
+          foreach(item leftPins
+            py = y1 - (idx + 1) * (bodyH / float(length(leftPins) + 1))
+            py = round(py / 0.0625) * 0.0625
+            dbCreateLine(symCv list("device" "drawing") list(list(x0 - pinStub py) list(x0 py)))
+            pinFig = dbCreateRect(symCv list("pin" "drawing")
+              list(list(x0 - pinStub - 0.025 py - 0.025) list(x0 - pinStub + 0.025 py + 0.025)))
+            net = dbMakeNet(symCv car(item))
+            term = dbCreateTerm(net car(item) cadr(item))
+            dbCreatePin(net pinFig car(item))
+            dbCreateLabel(symCv list("pin" "label") list(x0 + 0.0625 py)
+              car(item) "centerLeft" "R0" "stick" 0.0625)
+            createdPins = cons(list(car(item) cadr(item) "left" list(x0 - pinStub py)) createdPins)
+            idx = idx + 1))
+
+        ; Right pins
+        let((idx py)
+          idx = 0
+          foreach(item rightPins
+            py = y1 - (idx + 1) * (bodyH / float(length(rightPins) + 1))
+            py = round(py / 0.0625) * 0.0625
+            dbCreateLine(symCv list("device" "drawing") list(list(x1 py) list(x1 + pinStub py)))
+            pinFig = dbCreateRect(symCv list("pin" "drawing")
+              list(list(x1 + pinStub - 0.025 py - 0.025) list(x1 + pinStub + 0.025 py + 0.025)))
+            net = dbMakeNet(symCv car(item))
+            term = dbCreateTerm(net car(item) cadr(item))
+            dbCreatePin(net pinFig car(item))
+            dbCreateLabel(symCv list("pin" "label") list(x1 - 0.0625 py)
+              car(item) "centerRight" "R0" "stick" 0.0625)
+            createdPins = cons(list(car(item) cadr(item) "right" list(x1 + pinStub py)) createdPins)
+            idx = idx + 1))
+
+        ; Top pins (power)
+        let((idx px)
+          idx = 0
+          foreach(item topPins
+            px = x0 + (idx + 1) * (bodyW / float(length(topPins) + 1))
+            px = round(px / 0.0625) * 0.0625
+            dbCreateLine(symCv list("device" "drawing") list(list(px y1) list(px y1 + pinStub)))
+            pinFig = dbCreateRect(symCv list("pin" "drawing")
+              list(list(px - 0.025 y1 + pinStub - 0.025) list(px + 0.025 y1 + pinStub + 0.025)))
+            net = dbMakeNet(symCv car(item))
+            term = dbCreateTerm(net car(item) cadr(item))
+            dbCreatePin(net pinFig car(item))
+            dbCreateLabel(symCv list("pin" "label") list(px y1 - 0.0625)
+              car(item) "upperCenter" "R0" "stick" 0.0625)
+            createdPins = cons(list(car(item) cadr(item) "top" list(px y1 + pinStub)) createdPins)
+            idx = idx + 1))
+
+        ; Bottom pins (ground)
+        let((idx px)
+          idx = 0
+          foreach(item botPins
+            px = x0 + (idx + 1) * (bodyW / float(length(botPins) + 1))
+            px = round(px / 0.0625) * 0.0625
+            dbCreateLine(symCv list("device" "drawing") list(list(px y0 - pinStub) list(px y0)))
+            pinFig = dbCreateRect(symCv list("pin" "drawing")
+              list(list(px - 0.025 y0 - pinStub - 0.025) list(px + 0.025 y0 - pinStub + 0.025)))
+            net = dbMakeNet(symCv car(item))
+            term = dbCreateTerm(net car(item) cadr(item))
+            dbCreatePin(net pinFig car(item))
+            dbCreateLabel(symCv list("pin" "label") list(px y0 + 0.0625)
+              car(item) "lowerCenter" "R0" "stick" 0.0625)
+            createdPins = cons(list(car(item) cadr(item) "bottom" list(px y0 - pinStub)) createdPins)
+            idx = idx + 1))
+
+        ; Standard Cadence symbol annotation labels
+        dbCreateLabel(symCv list("annotate" "drawing7") list(0.0 y1 + 0.0625)
+          "[@instanceName]" "lowerCenter" "R0" "stick" 0.0625)
+        dbCreateLabel(symCv list("annotate" "drawing") list(0.0 0.0)
+          "[@cellName]" "centerCenter" "R0" "stick" 0.075)
+        unless(dbSave(symCv)
+          vhFail("E_SANDBOX" sprintf(nil "Cannot save %s/%s/symbol" lib cell)))
+        list(cell "symbol" symCv~>fileName dbGetCellViewCounter(symCv) reverse(createdPins))
+      )
+      dbClose(symCv))
+  )
+)
+
+procedure(vhBBoxCenter(bb)
+  when(bb && listp(bb) && length(bb) == 2
+    list((float(caar(bb)) + float(caadr(bb))) / 2.0
+         (float(cadar(bb)) + float(cadadr(bb))) / 2.0))
+)
+
+procedure(vhSchematicGeo(lib cell view)
+  let((cv instRows wireRows labelRows pinRows)
+    cv = vhOpenRead(lib cell view)
+    unwindProtect(
+      progn(
+        foreach(i cv~>instances
+          let((tRows pRows cdf)
+            foreach(it i~>instTerms
+              let((tCenter masterTerm pinFig tBox)
+                masterTerm = it~>term
+                pinFig = when(masterTerm && masterTerm~>pins car(masterTerm~>pins)~>fig)
+                when(pinFig
+                  tBox = dbTransformBBox(pinFig~>bBox i~>transform)
+                  tCenter = vhBBoxCenter(tBox))
+                tRows = cons(list(it~>name it~>net~>name tCenter) tRows)))
+            cdf = car(errset(cdfGetInstCDF(i) nil))
+            when(cdf
+              foreach(p cdf~>parameters
+                when(p~>value != nil && p~>value != "" && !equal(p~>value p~>defValue)
+                    && member(p~>name '("w" "l" "wf" "fingers" "nf" "m" "simM" "r" "c" "vdc" "idc" "ac" "model"))
+                  pRows = cons(list(p~>name p~>value) pRows))))
+            instRows = cons(
+              list(i~>name i~>libName i~>cellName i~>viewName i~>xy i~>orient i~>bBox
+                reverse(tRows) reverse(pRows))
+              instRows)))
+        foreach(sh cv~>shapes
+          cond(
+            (sh~>layerName == "wire" && sh~>purpose == "drawing" && sh~>points
+              wireRows = cons(list(sh~>points when(sh~>net sh~>net~>name)) wireRows))
+            ((sh~>objType == "label") && (sh~>layerName == "wire" || sh~>layerName == "pin")
+              labelRows = cons(list(sh~>theLabel sh~>xy sh~>orient sh~>height
+                when(sh~>net sh~>net~>name)) labelRows))))
+        foreach(term cv~>terminals
+          let((pFig pBox pCenter)
+            pFig = when(term~>pins car(term~>pins)~>fig)
+            pBox = when(pFig pFig~>bBox)
+            pCenter = vhBBoxCenter(pBox)
+            pinRows = cons(list(term~>name term~>direction term~>net~>name pCenter pBox) pinRows)))
+        list(cv~>cellViewType cv~>bBox reverse(instRows) reverse(wireRows)
+          reverse(labelRows) reverse(pinRows))
+      )
+      dbClose(cv))
+  )
+)
+
+; ---- P1.2 Analog Layout Primitives ----
+procedure(vhCreateLayoutUnit(cv lib cell view name xy orient paramPairs)
+  let((master inst)
+    master = dbOpenCellViewByType(lib cell view "" "r")
+    unless(master vhFail("E_SANDBOX" sprintf(nil "Cannot open layout master %s/%s/%s" lib cell view)))
+    unwindProtect(
+      progn(
+        inst = dbCreateParamInst(cv master name xy orient 1 nil)
+        unless(inst vhFail("E_SKILL" sprintf(nil "dbCreateParamInst failed for %s" name)))
+        when(paramPairs
+          vhApplyParams(cv name paramPairs))
+        inst
+      )
+      dbClose(master))
+  )
+)
+
+procedure(vhPlaceMatchedPair(cv lib cell view baseA baseB xy pattern units
+    paramsA paramsB spacing dummies orient rows)
+  let((seq rowCount totalCols pitchX pitchY x0 y0 placed probeInst probeBox
+       idx rowIdx colIdx role uIdxA uIdxB dIdx uname pList px py inst)
+    units = max(1 units)
+    rows = if(numberp(rows) && rows >= 2 then 2 else 1)
+    spacing = if(numberp(spacing) && spacing >= 0 then float(spacing) else 0.25)
+    x0 = float(car(xy))
+    y0 = float(cadr(xy))
+    orient = if(stringp(orient) && orient != "" then orient else "R0")
+
+    ; Build 1D or 2D sequence of roles: "A", "B", "D"
+    cond(
+      (rows == 2 && pattern == "common_centroid"
+        ; 2-row cross-coupled quad: row 0 = [D] A B ... [D], row 1 = [D] B A ... [D]
+        let((r0 r1 k)
+          for(k 0 units - 1
+            if(mod(k 2) == 0 then
+              r0 = append(r0 list("A" "B"))
+              r1 = append(r1 list("B" "A"))
+            else
+              r0 = append(r0 list("B" "A"))
+              r1 = append(r1 list("A" "B"))))
+          when(dummies
+            r0 = append(list("D") append(r0 list("D")))
+            r1 = append(list("D") append(r1 list("D"))))
+          seq = list(r0 r1)))
+      (pattern == "common_centroid"
+        ; 1D common centroid: A B B A (repeating symmetric pairs)
+        let((r0 half k)
+          if(units == 1 then
+            r0 = list("A" "B")
+          else
+            half = units / 2
+            for(k 0 half - 1
+              r0 = append(r0 list("A" "B")))
+            when(mod(units 2) == 1
+              r0 = append(r0 list("A" "B")))
+            for(k 0 half - 1
+              r0 = append(r0 list("B" "A"))))
+          when(dummies
+            r0 = append(list("D") append(r0 list("D"))))
+          seq = list(r0)))
+      (t
+        ; Interdigitated: A B A B ...
+        let((r0 k)
+          for(k 0 units - 1
+            r0 = append(r0 list("A" "B")))
+          when(dummies
+            r0 = append(list("D") append(r0 list("D"))))
+          seq = list(r0))))
+
+    ; Probe actual PCell bbox width/height from first unit so pitch is PDK-accurate
+    probeInst = vhCreateLayoutUnit(cv lib cell view "__vh_probe_mp__" list(x0 y0) orient paramsA)
+    probeBox = probeInst~>bBox
+    pitchX = (float(caadr(probeBox)) - float(caar(probeBox))) + spacing
+    pitchY = (float(cadadr(probeBox)) - float(cadar(probeBox))) + max(spacing 0.4)
+    dbDeleteObject(probeInst)
+
+    uIdxA = 0  uIdxB = 0  dIdx = 0  rowIdx = 0
+    foreach(rowList seq
+      colIdx = 0
+      foreach(role rowList
+        cond(
+          (role == "A"
+            uname = if(units == 1 && rows == 1 then baseA else sprintf(nil "%s_%d" baseA uIdxA))
+            uIdxA = uIdxA + 1
+            pList = paramsA)
+          (role == "B"
+            uname = if(units == 1 && rows == 1 then baseB else sprintf(nil "%s_%d" baseB uIdxB))
+            uIdxB = uIdxB + 1
+            pList = paramsB)
+          (t
+            uname = sprintf(nil "%s_%s_DMY_%d" baseA baseB dIdx)
+            dIdx = dIdx + 1
+            pList = paramsA))
+        px = x0 + colIdx * pitchX
+        py = y0 + rowIdx * pitchY
+        inst = vhCreateLayoutUnit(cv lib cell view uname list(px py) orient pList)
+        placed = cons(list(inst~>name role inst~>xy inst~>bBox) placed)
+        colIdx = colIdx + 1)
+      rowIdx = rowIdx + 1)
+    reverse(placed)
+  )
+)
+
+procedure(vhFindViaDef(cv viaName)
+  let((tf vd)
+    tf = techGetTechFile(cv)
+    when(tf && viaName && viaName != ""
+      vd = techFindViaDefByName(tf viaName))
+    vd
+  )
+)
+
+procedure(vhBusMultifinger(cv instNames netS netD netG busLayer strapLayer busWidth viaName pitchOffset)
+  let((groups bx0 bx1 by0 by1 viaDef created)
+    busWidth = if(numberp(busWidth) && busWidth > 0 then float(busWidth) else 0.2)
+    pitchOffset = if(numberp(pitchOffset) && pitchOffset > 0 then float(pitchOffset) else 0.45)
+    groups = makeTable("vhTermBoxes" nil)
+    viaDef = vhFindViaDef(cv viaName)
+    foreach(iname instNames
+      let((inst ib)
+        inst = dbFindAnyInstByName(cv iname)
+        unless(inst vhFail("E_SANDBOX" sprintf(nil "Instance not found for bus_multifinger: %s" iname)))
+        ib = inst~>bBox
+        when(ib
+          bx0 = if(bx0 then min(bx0 float(caar(ib))) else float(caar(ib)))
+          by0 = if(by0 then min(by0 float(cadar(ib))) else float(cadar(ib)))
+          bx1 = if(bx1 then max(bx1 float(caadr(ib))) else float(caadr(ib)))
+          by1 = if(by1 then max(by1 float(cadadr(ib))) else float(cadadr(ib))))
+        when(inst~>master
+          foreach(term inst~>master~>terminals
+            let((tKey)
+              tKey = upperCase(term~>name)
+              foreach(pin term~>pins
+                when(pin~>fig && pin~>fig~>bBox
+                  groups[tKey] = cons(dbTransformBBox(pin~>fig~>bBox inst~>transform) groups[tKey]))))))))
+    unless(bx0 vhFail("E_SANDBOX" "No instances found for bus_multifinger"))
+
+    ; Strap each requested terminal (G -> bottom bus, S -> top bus 1, D -> top bus 2)
+    foreach(spec list(
+        list("G" netG by0 - pitchOffset)
+        list("S" netS by1 + pitchOffset)
+        list("D" netD by1 + 2.0 * pitchOffset + busWidth))
+      let((tKey netName busY tBoxes)
+        tKey = car(spec)
+        netName = cadr(spec)
+        busY = caddr(spec)
+        tBoxes = groups[tKey]
+        when(netName && netName != "" && tBoxes
+          let((minX maxX halfW)
+            halfW = busWidth / 2.0
+            minX = bx0  maxX = bx1
+            foreach(tb tBoxes
+              let((cx cy)
+                cx = (float(caar(tb)) + float(caadr(tb))) / 2.0
+                cy = (float(cadar(tb)) + float(cadadr(tb))) / 2.0
+                minX = min(minX cx - halfW)
+                maxX = max(maxX cx + halfW)
+                ; Vertical strap from terminal pin box to horizontal bus bar
+                dbCreateRect(cv list(strapLayer "drawing")
+                  list(list(cx - halfW min(cy busY - halfW))
+                       list(cx + halfW max(cy busY + halfW))))
+                when(viaDef && busLayer != strapLayer
+                  errset(dbCreateVia(cv viaDef list(cx busY) "R0") nil))))
+            ; Horizontal bus bar spanning all strapped fingers
+            dbCreateRect(cv list(busLayer "drawing")
+              list(list(minX busY - halfW) list(maxX busY + halfW)))
+            dbCreateLabel(cv list(busLayer "label") list((minX + maxX) / 2.0 busY)
+              netName "centerCenter" "R0" "stick" max(0.08 busWidth * 0.6))
+            created = cons(list(tKey netName busY length(tBoxes)) created)))))
+    reverse(created)
+  )
+)
+
+procedure(vhAddGuardRing(cv bbox targetInsts odLayer impLayer m1Layer contLayer
+    width enclosure contactSize contactSpace netName)
+  let((x0 y0 x1 y1 ox0 oy0 ox1 oy1 w impEnc cSize cStep cx cy nCont)
+    w = if(numberp(width) && width > 0 then float(width) else 0.4)
+    enclosure = if(numberp(enclosure) && enclosure >= 0 then float(enclosure) else 0.6)
+    cSize = if(numberp(contactSize) && contactSize > 0 then float(contactSize) else 0.12)
+    cStep = if(numberp(contactSpace) && contactSpace > 0 then float(contactSpace) else 0.32)
+    impEnc = 0.16
+
+    cond(
+      (bbox && listp(bbox) && length(bbox) == 4
+        x0 = float(car(bbox))   y0 = float(cadr(bbox))
+        x1 = float(caddr(bbox)) y1 = float(cadddr(bbox)))
+      (targetInsts
+        foreach(iname targetInsts
+          let((inst ib)
+            inst = dbFindAnyInstByName(cv iname)
+            when(inst && inst~>bBox
+              ib = inst~>bBox
+              x0 = if(x0 then min(x0 float(caar(ib))) else float(caar(ib)))
+              y0 = if(y0 then min(y0 float(cadar(ib))) else float(cadar(ib)))
+              x1 = if(x1 then max(x1 float(caadr(ib))) else float(caadr(ib)))
+              y1 = if(y1 then max(y1 float(cadadr(ib))) else float(cadadr(ib))))))
+        unless(x0 vhFail("E_SANDBOX" "Guard ring target instances not found")))
+      (t vhFail("E_SANDBOX" "add_guard_ring requires bbox or instances")))
+
+    ox0 = x0 - enclosure - w  oy0 = y0 - enclosure - w
+    ox1 = x1 + enclosure + w  oy1 = y1 + enclosure + w
+
+    ; Draw 4-sided closed ring on OD, M1, and expanded implant frame
+    foreach(lyr list(odLayer m1Layer)
+      when(lyr && lyr != ""
+        dbCreateRect(cv list(lyr "drawing") list(list(ox0 oy0) list(ox1 oy0 + w)))
+        dbCreateRect(cv list(lyr "drawing") list(list(ox0 oy1 - w) list(ox1 oy1)))
+        dbCreateRect(cv list(lyr "drawing") list(list(ox0 oy0) list(ox0 + w oy1)))
+        dbCreateRect(cv list(lyr "drawing") list(list(ox1 - w oy0) list(ox1 oy1)))))
+
+    when(impLayer && impLayer != ""
+      dbCreateRect(cv list(impLayer "drawing")
+        list(list(ox0 - impEnc oy0 - impEnc) list(ox1 + impEnc oy0 + w + impEnc)))
+      dbCreateRect(cv list(impLayer "drawing")
+        list(list(ox0 - impEnc oy1 - w - impEnc) list(ox1 + impEnc oy1 + impEnc)))
+      dbCreateRect(cv list(impLayer "drawing")
+        list(list(ox0 - impEnc oy0 - impEnc) list(ox0 + w + impEnc oy1 + impEnc)))
+      dbCreateRect(cv list(impLayer "drawing")
+        list(list(ox1 - w - impEnc oy0 - impEnc) list(ox1 + impEnc oy1 + impEnc))))
+
+    ; Contact array along all 4 sides
+    nCont = 0
+    when(contLayer && contLayer != ""
+      let((h)
+        h = cSize / 2.0
+        cx = ox0 + w / 2.0
+        while(cx <= ox1 - w / 2.0 + 1e-6
+          dbCreateRect(cv list(contLayer "drawing")
+            list(list(cx - h oy0 + w / 2.0 - h) list(cx + h oy0 + w / 2.0 + h)))
+          dbCreateRect(cv list(contLayer "drawing")
+            list(list(cx - h oy1 - w / 2.0 - h) list(cx + h oy1 - w / 2.0 + h)))
+          nCont = nCont + 2
+          cx = cx + cStep)
+        cy = oy0 + w / 2.0 + cStep
+        while(cy <= oy1 - w / 2.0 - cStep + 1e-6
+          dbCreateRect(cv list(contLayer "drawing")
+            list(list(ox0 + w / 2.0 - h cy - h) list(ox0 + w / 2.0 + h cy + h)))
+          dbCreateRect(cv list(contLayer "drawing")
+            list(list(ox1 - w / 2.0 - h cy - h) list(ox1 - w / 2.0 + h cy + h)))
+          nCont = nCont + 2
+          cy = cy + cStep)))
+
+    when(netName && netName != "" && m1Layer && m1Layer != ""
+      dbCreateLabel(cv list(m1Layer "label") list((ox0 + ox1) / 2.0 oy0 + w / 2.0)
+        netName "centerCenter" "R0" "stick" max(0.1 w * 0.5)))
+
+    list(list(ox0 oy0) list(ox1 oy1) nCont)
+  )
+)
+
+procedure(vhAddWellTap(cv lib cell view xy count dx dy orient params
+    odLayer impLayer m1Layer contLayer wellLayer tapSize netName)
+  let((x0 y0 k px py placed sz impEnc cHalf)
+    x0 = float(car(xy))
+    y0 = float(cadr(xy))
+    count = max(1 count)
+    dx = float(or(dx 0.0))
+    dy = float(or(dy 0.0))
+    sz = if(numberp(tapSize) && tapSize > 0 then float(tapSize) else 0.48)
+    impEnc = 0.16
+    cHalf = 0.06
+    for(k 0 count - 1
+      px = x0 + k * dx
+      py = y0 + k * dy
+      if(lib && lib != "" && cell && cell != "" then
+        let((tname inst)
+          tname = sprintf(nil "WTAP_%d_%d" round(px * 100) k)
+          while(dbFindAnyInstByName(cv tname)
+            tname = strcat(tname "_x"))
+          inst = vhCreateLayoutUnit(cv lib cell or(view "layout") tname list(px py) or(orient "R0") params)
+          placed = cons(list(inst~>name inst~>xy) placed))
+      else
+        when(odLayer && odLayer != ""
+          dbCreateRect(cv list(odLayer "drawing") list(list(px py) list(px + sz py + sz))))
+        when(m1Layer && m1Layer != ""
+          dbCreateRect(cv list(m1Layer "drawing") list(list(px py) list(px + sz py + sz))))
+        when(impLayer && impLayer != ""
+          dbCreateRect(cv list(impLayer "drawing")
+            list(list(px - impEnc py - impEnc) list(px + sz + impEnc py + sz + impEnc))))
+        when(wellLayer && wellLayer != ""
+          dbCreateRect(cv list(wellLayer "drawing")
+            list(list(px - impEnc * 2.0 py - impEnc * 2.0)
+                 list(px + sz + impEnc * 2.0 py + sz + impEnc * 2.0))))
+        when(contLayer && contLayer != ""
+          dbCreateRect(cv list(contLayer "drawing")
+            list(list(px + sz / 2.0 - cHalf py + sz / 2.0 - cHalf)
+                 list(px + sz / 2.0 + cHalf py + sz / 2.0 + cHalf))))
+        when(netName && netName != "" && m1Layer && m1Layer != ""
+          dbCreateLabel(cv list(m1Layer "label") list(px + sz / 2.0 py + sz / 2.0)
+            netName "centerCenter" "R0" "stick" max(0.08 sz * 0.35)))
+        placed = cons(list("tap_shape" list(px py)) placed)))
+    reverse(placed)
+  )
+)
+
+procedure(vhRouteBus(cv segments viaMap netName)
+  let((prevLayer prevPt segsCreated viasCreated)
+    segsCreated = 0
+    viasCreated = 0
+    foreach(seg segments
+      let((lyr p0 p1 w x0 y0 x1 y1 halfW vd)
+        lyr = car(seg)
+        p0 = cadr(seg)
+        p1 = caddr(seg)
+        w = float(or(cadddr(seg) 0.2))
+        halfW = w / 2.0
+        x0 = float(car(p0))  y0 = float(cadr(p0))
+        x1 = float(car(p1))  y1 = float(cadr(p1))
+        if(abs(x1 - x0) < 1e-6 || abs(y1 - y0) < 1e-6 then
+          dbCreateRect(cv list(lyr "drawing")
+            list(list(min(x0 x1) - halfW min(y0 y1) - halfW)
+                 list(max(x0 x1) + halfW max(y0 y1) + halfW)))
+        else
+          dbCreatePath(cv list(lyr "drawing") list(list(x0 y0) list(x1 y1)) w))
+        segsCreated = segsCreated + 1
+        when(prevLayer && prevLayer != lyr && prevPt
+          let((vEntry vName)
+            vEntry = car(setof(pair viaMap
+              (car(pair) == prevLayer && cadr(pair) == lyr) ||
+              (car(pair) == lyr && cadr(pair) == prevLayer)))
+            vName = when(vEntry caddr(vEntry))
+            vd = vhFindViaDef(cv vName)
+            when(vd
+              when(car(errset(dbCreateVia(cv vd prevPt "R0") nil))
+                viasCreated = viasCreated + 1))))
+        when(segsCreated == 1 && netName && netName != ""
+          dbCreateLabel(cv list(lyr "label") list((x0 + x1) / 2.0 (y0 + y1) / 2.0)
+            netName "centerCenter" "R0" "stick" max(0.08 w * 0.6)))
+        prevLayer = lyr
+        prevPt = p1))
+    list(segsCreated viasCreated)
   )
 )

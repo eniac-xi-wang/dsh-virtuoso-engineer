@@ -315,7 +315,38 @@ export function apply(ctx, config = {}) {
             return { ok: true, value: data };
           }
           if (endpoint === 'wsDiff') {
-            const data = await service.wsDiff(sessionId);
+            const data = await service.wsDiff(sessionId, {
+              cell: body.cell,
+              cells: body.cells,
+              view: body.view,
+              all: Boolean(body.all),
+            });
+            return { ok: true, value: data };
+          }
+          if (endpoint === 'wsBranches') {
+            const data = await service.wsBranches(sessionId);
+            return { ok: true, value: data };
+          }
+          if (endpoint === 'wsBranch') {
+            const data = await service.wsBranch(sessionId, {
+              name: body.name,
+              from: body.from,
+              note: body.note,
+              stay: Boolean(body.stay),
+            });
+            return { ok: true, value: data };
+          }
+          if (endpoint === 'wsSwitch') {
+            const data = await service.wsSwitch(sessionId, body.name);
+            return { ok: true, value: data };
+          }
+          if (endpoint === 'wsCompare') {
+            const data = await service.wsCompare(sessionId, {
+              branchA: body.branchA,
+              branchB: body.branchB,
+              cell: body.cell,
+              view: body.view,
+            });
             return { ok: true, value: data };
           }
           if (endpoint === 'wsSnapshots') {
@@ -334,7 +365,12 @@ export function apply(ctx, config = {}) {
             return { ok: true, value: data };
           }
           if (endpoint === 'wsCommit') {
-            const data = await service.wsCommit(sessionId, { force: Boolean(body.force) });
+            const data = await service.wsCommit(sessionId, {
+              force: Boolean(body.force),
+              cells: Array.isArray(body.cells) ? body.cells : null,
+              view: body.view || '',
+              keep: Boolean(body.keep),
+            });
             return { ok: true, value: data };
           }
           if (endpoint === 'wsRollback') {
