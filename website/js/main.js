@@ -40,14 +40,14 @@ const BRANCH_DEMOS = {
       { cls: 'diff-meta', text: '# Active Scratch: vh_scratch_u3evxzn9 vs Source: FC_OTA_20M' },
       { cls: 'diff-add',  text: '+ fc_ota_20m/schematic   (19 instances, 15 nets, 5 pins, orthogonal routed)' },
       { cls: 'diff-add',  text: '+ fc_ota_20m/symbol      (auto-generated canonical pin order)' },
-      { cls: 'diff-add',  text: '+ fc_ota_20m/layout      (23 multi-finger PCells, 49.6 × 47.6 µm, M1–M3)' },
-      { cls: 'diff-meta', text: '# Snapshot s001 ("golden_v1") saved — rollback or commit selectively anytime' },
+      { cls: 'diff-add',  text: '+ fc_ota_20m/layout      (23 PCells + dummy poly, 3× 360° guard rings, 53.2 × 52.6 µm, 48/48 DRC clean)' },
+      { cls: 'diff-meta', text: '# Snapshot s002 ("golden_v2") saved — rollback or commit selectively anytime' },
     ],
   },
   high_gbw: {
     cmd: 'vh ws branch exp_low_power && vh edit set-param ... RBIAS l=120u',
     lines: [
-      { cls: 'diff-meta', text: '# Parallel exploration branch without losing golden_v1 state' },
+      { cls: 'diff-meta', text: '# Parallel exploration branch without losing golden_v2 state' },
       { cls: 'diff-del',  text: '- RBIAS: l=100u (IDD=182.1 µA, GBW=42.83 MHz, SR=+26.3 V/µs)' },
       { cls: 'diff-add',  text: '+ RBIAS: l=120u (IDD=147.7 µA, GBW=38.43 MHz, SR=+21.2 V/µs)' },
       { cls: 'diff-meta', text: '# Instant 1-command switch back: vh ws switch main' },
@@ -122,7 +122,7 @@ const CLI_GROUPS = [
     id: 'ws', badge: 'Sandbox',
     title: 'vh ws — Multi-Project Workspaces, Branches & Snapshots',
     desc: 'Every edit runs in an isolated Scratch OA library. Fork named projects, branch parallel topologies, diff cleanly, snapshot golden milestones, or commit selectively.',
-    cmd: 'vh ws new fc_ota_20m --lib FC_OTA_20M --tech tsmcN65 && vh ws snapshot golden_v1',
+    cmd: 'vh ws new fc_ota_20m --lib FC_OTA_20M --tech tsmcN65 && vh ws snapshot golden_v2',
     out: `{
   "ok": true,
   "data": {
@@ -130,7 +130,7 @@ const CLI_GROUPS = [
     "source": "FC_OTA_20M",
     "tech_lib": "tsmcN65",
     "workspace": "vh_scratch_u3evxzn9",
-    "snapshot": { "id": "s001", "label": "golden_v1", "views": 4 }
+    "snapshot": { "id": "s002", "label": "golden_v2", "views": 4 }
   }
 }`,
   },
@@ -322,21 +322,27 @@ function setupHeroStage(layoutData, waveforms) {
   const heroCoordEl = document.getElementById('heroCoordReadout');
   const heroViewer = new LayoutViewer(heroLayoutCanvas, layoutData, {
     compact: true,
-    initial3d: false,
+    initial3d: true,
+    autoOrbit: true,
+    explode: 0.80,
     onHover: (x, y) => {
       heroCoordEl.textContent = `X: ${x.toFixed(2)} µm · Y: ${y.toFixed(2)} µm`;
     },
   });
 
-  // Hero 2D / 3D toggle button
+  // Hero 3D / 2D toggle button (starts in 3D Metal Stack mode!)
   const btn3d = document.getElementById('heroToggle3d');
-  let is3d = false;
+  let is3d = true;
+  btn3d.classList.add('active');
+  btn3d.textContent = '3D Metal Stack ✓';
+  heroCoordEl.textContent = '3D Live · Drag to orbit · Scroll to zoom';
+
   btn3d.addEventListener('click', () => {
     is3d = !is3d;
-    heroViewer.setMode3D(is3d);
+    heroViewer.setMode3D(is3d, { autoOrbit: is3d });
     btn3d.classList.toggle('active', is3d);
-    btn3d.textContent = is3d ? '3D Metal Stack ✓' : 'Explode 3D Stack';
-    heroCoordEl.textContent = is3d ? 'Drag to orbit 3D metal stack · Scroll to zoom' : 'Drag to pan · Scroll to zoom';
+    btn3d.textContent = is3d ? '3D Metal Stack ✓' : '2D Planar (Switch 3D)';
+    heroCoordEl.textContent = is3d ? '3D Live · Drag to orbit · Scroll to zoom' : '2D Planar · Drag to pan · Scroll to zoom';
   });
 
   document.getElementById('heroResetView').addEventListener('click', () => heroViewer.resetView());
@@ -421,15 +427,20 @@ function setupHeroStage(layoutData, waveforms) {
 }
 
 function setupShowcaseDashboard(manifest, waveforms, layoutData, netlistText) {
-  // ---- Tab 1: Full GDS 2D / 3D Metal Stack Explorer ----
+  // ---- Tab 1: Full GDS 2D / 3D Metal Stack Explorer (defaults to 3D!) ----
   const fullCanvas = document.getElementById('fullLayoutCanvas');
   const fullCoord = document.getElementById('fullCoordReadout');
+  const yawSlider = document.getElementById('yawSlider');
   const fullViewer = new LayoutViewer(fullCanvas, layoutData, {
     compact: false,
-    initial3d: false,
-    explode: 0.72,
+    initial3d: true,
+    autoOrbit: false,
+    explode: 0.78,
     onHover: (x, y) => {
       fullCoord.textContent = `Cursor: (${x.toFixed(2)} µm, ${y.toFixed(2)} µm)`;
+    },
+    onYawChange: (yaw) => {
+      if (yawSlider) yawSlider.value = Math.max(-1.55, Math.min(1.55, yaw)).toFixed(2);
     },
   });
 
@@ -460,7 +471,6 @@ function setupShowcaseDashboard(manifest, waveforms, layoutData, netlistText) {
   const mode2dBtn = document.getElementById('btnMode2d');
   const mode3dBtn = document.getElementById('btnMode3d');
   const explodeSlider = document.getElementById('explodeSlider');
-  const yawSlider = document.getElementById('yawSlider');
   const explodeVal = document.getElementById('explodeVal');
 
   mode2dBtn.addEventListener('click', () => {

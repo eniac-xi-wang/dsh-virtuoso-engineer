@@ -18,11 +18,19 @@
     "layout_pcell_instances": 23,
     "oa_fingerprint": "1a2ad119961e0939",
     "workspace_project": "fc_ota_20m",
-    "snapshot": "golden_v1",
+    "snapshot": "golden_v2",
+    "layout_revision": "v2_tapeout_grade",
+    "layout_features": [
+      "Foundry leftDummyPoly & rightDummyPoly on all 16 matched core PCells",
+      "Three 360-degree closed guard rings (M1_NW around PMOS, outer M1_SUB around NMOS, nested inner M1_SUB isolating ABBA input diff pair)",
+      "Mirror-symmetric floorplan & differential/folding spine (X1/X2, Z1/out, Y1/Y2, vinp/vinm) around X_MID = 27.0 um",
+      "DFM redundant vias (241 VIA1, 262 VIA2, 7,548 CO) + wide dual-layer stacked M2+M3 VDD/GND power buses",
+      "Compact 5-segment serpentine rppolywo bias resistor isolated outside N-well"
+    ],
     "layout_dimensions_um": {
-      "width": 49.6,
-      "height": 47.6,
-      "area_um2": 2361.0
+      "width": 53.2,
+      "height": 52.6,
+      "area_um2": 2798.3
     }
   },
   "nominal_metrics": {
@@ -920,23 +928,29 @@
     "derived_params_omitted_count": 0
   },
   "physical_verification": {
-    "drc_checks_executed": 43,
+    "drc_checks_executed": 48,
+    "drc_clean": true,
+    "drc_total_violations": 0,
     "drc_routing_and_mos_violations": 0,
-    "drc_foundry_pcell_waivable_flags": 40,
-    "drc_note": "42/43 OA techfile DRC rules clean (0 M1/M2/M3/VIA/NW/OD/PO/PDK violations); 40 PO.CO.minEnc flags are strictly internal to foundry tsmcN65/rppolywo resistor end-contacts (0.03 um vs 0.04 um gate-poly rule).",
+    "drc_note": "48/48 OA techfile + KLayout pre-signoff DRC checks clean (0 violations across NW/OD/PO/CO/PP/NP/PDK/M1/VIA1/M2/VIA2/M3 including asymmetric minOppExtension enclosure checks).",
     "lvs_precheck_status": "PRECHECK_MATCH",
     "lvs_shorts": 0,
     "lvs_opens": 0,
     "lvs_pin_parity_ok": true,
     "gds_connectivity_audit": {
       "nets_checked": 15,
+      "points_audited": 83,
       "terminal_taps_checked": 68,
       "pins_checked": 5,
-      "total_points_checked": 73,
-      "extracted_clusters": 292,
-      "point_failures": [],
+      "guard_ring_points_checked": 10,
+      "via_counts": {
+        "VIA1": 241,
+        "VIA2": 262,
+        "CO": 7548
+      },
+      "unmapped": [],
       "opens": {},
-      "shorts": {},
+      "shorts": [],
       "clean": true
     }
   },

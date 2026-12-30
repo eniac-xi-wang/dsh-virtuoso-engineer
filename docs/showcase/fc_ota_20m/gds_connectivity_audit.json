@@ -1,11 +1,18 @@
 {
-  "nets_checked": 15,
-  "terminal_taps_checked": 68,
-  "pins_checked": 5,
-  "total_points_checked": 73,
-  "extracted_clusters": 292,
-  "point_failures": [],
+  "clean": true,
+  "points_audited": 83,
+  "nets_verified": 15,
+  "unmapped": [],
   "opens": {},
-  "shorts": {},
-  "clean": true
+  "shorts": [],
+  "die_um": [
+    53.2,
+    52.6
+  ],
+  "area_um2": 2798.3,
+  "via_counts": {
+    "VIA1": 241,
+    "VIA2": 262,
+    "CO": 7548
+  }
 }
