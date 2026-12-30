@@ -83,7 +83,12 @@ _PRIORITY_SECTIONS = (
 )
 
 
-def _scan_model_sections(path: Path, max_lines: int = 500_000, max_bytes: int = 64 * 1024 * 1024) -> list[str]:
+def _scan_model_sections(
+    path: Path,
+    max_lines: int = 500_000,
+    max_bytes: int = 64 * 1024 * 1024,
+    limit: int | None = 64,
+) -> list[str]:
     sections: list[str] = []
     seen: set[str] = set()
     try:
@@ -103,10 +108,10 @@ def _scan_model_sections(path: Path, max_lines: int = 500_000, max_bytes: int = 
                         sections.append(sec)
     except OSError:
         pass
-    if len(sections) > 64:
+    if limit is not None and len(sections) > limit:
         prio = {name: i for i, name in enumerate(_PRIORITY_SECTIONS)}
         sections.sort(key=lambda s: (0, prio[s.lower()]) if s.lower() in prio else (1, s.lower()))
-        sections = sections[:64]
+        sections = sections[:limit]
     return sections
 
 

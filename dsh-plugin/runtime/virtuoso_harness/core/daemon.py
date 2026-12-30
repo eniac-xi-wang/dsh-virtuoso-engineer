@@ -21,6 +21,7 @@ from .display import DisplayServer, _valid_geometry
 from .doctor import diagnose
 from .job_queue import JobQueue
 from .protocol import Artifact, HarnessError, Request
+from .provenance import ProvenanceTracker
 from .recorder import Recorder
 from .sandbox import Sandbox
 
@@ -106,6 +107,7 @@ class Daemon:
         self._event_seq = 0
         self._events: deque[dict] = deque(maxlen=200)
         self.sandbox = Sandbox(state, work_dir)
+        self.provenance = ProvenanceTracker(state)
         self.jobs = JobQueue(work_dir, state, runtime)
         self.layouts = LayoutCache(work_dir, state)
         self.recorder = None
@@ -323,6 +325,7 @@ class Daemon:
             "display": self._display_info(),
             "focus": self.focus,
             "event_seq": self._event_seq,
+            "provenance": self.provenance.summary(self.sandbox.active_project),
         }
 
     def _scratch_default_view(self) -> tuple[str | None, str | None, str | None]:
@@ -611,6 +614,12 @@ class Daemon:
                 }
             result = self.jobs.dispatch(method, dispatch_params)
             if method == "sim.run":
+                self.provenance.record_artifact(
+                    self.sandbox.active_project,
+                    "sim_run",
+                    depends_on=("schematic",),
+                    meta={"run_id": result["run_id"], "input": Path(params["input"]).name},
+                )
                 self._emit(
                     "sim.run",
                     f"Submitted job {Path(params['input']).name}",
@@ -632,23 +641,41 @@ class Daemon:
                     overlay=bool(params.get("overlay", False)),
                     metadata=result.metadata,
                 )
-            elif method in ("sim.scorecard", "sim.mc") and isinstance(result, dict) and result.get("card"):
-                self._emit(
-                    "review.card",
-                    result["card"].get("title") or "Design Verification Scorecard",
-                    card=result["card"],
+            elif method in ("sim.scorecard", "sim.mc") and isinstance(result, dict):
+                kind_key = "sim_mc" if method == "sim.mc" else "sim_scorecard"
+                deps = ("schematic", "layout") if (method == "sim.scorecard" and (params.get("pex_netlist") or params.get("post_run"))) else ("schematic",)
+                self.provenance.record_artifact(
+                    self.sandbox.active_project,
+                    kind_key,
+                    depends_on=deps,
+                    meta={
+                        "run_id": result.get("run_id"),
+                        "overall_status": result.get("overall_status") or result.get("overall_yield_pct"),
+                    },
                 )
-            elif (
-                method == "sim.sweep"
-                and isinstance(result, dict)
-                and isinstance(result.get("scorecard"), dict)
-                and result["scorecard"].get("card")
-            ):
-                self._emit(
-                    "review.card",
-                    result["scorecard"]["card"].get("title") or "Sweep Scorecard",
-                    card=result["scorecard"]["card"],
+                if result.get("card"):
+                    self._emit(
+                        "review.card",
+                        result["card"].get("title") or "Design Verification Scorecard",
+                        card=result["card"],
+                    )
+            elif method == "sim.sweep" and isinstance(result, dict):
+                self.provenance.record_artifact(
+                    self.sandbox.active_project,
+                    "sim_sweep",
+                    depends_on=("schematic",),
+                    meta={
+                        "sweep_id": result.get("sweep_id"),
+                        "completed": result.get("completed"),
+                        "total": result.get("total"),
+                    },
                 )
+                if isinstance(result.get("scorecard"), dict) and result["scorecard"].get("card"):
+                    self._emit(
+                        "review.card",
+                        result["scorecard"]["card"].get("title") or "Sweep Scorecard",
+                        card=result["scorecard"]["card"],
+                    )
             return result
 
         if self.control_mode == "human" and method in _AGENT_WRITE_METHODS:
@@ -751,7 +778,13 @@ class Daemon:
                             self._focus_view(lib, cell, view)
                 elif method in ("edit.set-param", "edit.patch"):
                     target_cell, target_view, target_inst = None, None, None
+                    mutated_views: set[str] = set()
                     if isinstance(groups, dict):
+                        for c_name, v_name, _ in groups.get("param_groups") or []:
+                            mutated_views.add(str(v_name))
+                        for step in groups.get("structural_ops") or []:
+                            if step.get("view"):
+                                mutated_views.add(str(step["view"]))
                         if groups.get("param_groups"):
                             target_cell, target_view, edits = groups["param_groups"][-1]
                             target_inst = edits[-1][0] if edits else None
@@ -759,6 +792,10 @@ class Daemon:
                             last_step = groups["structural_ops"][-1]
                             if last_step.get("action") != "delete_view":
                                 target_cell, target_view = last_step["cell"], last_step["view"]
+                    for mv in sorted(mutated_views) or [target_view or "both"]:
+                        self.provenance.bump_view(
+                            self.sandbox.active_project, mv, cell=target_cell, reason=method
+                        )
                     summary = f"Edited {target_cell}/{target_view}" + (
                         f" ({target_inst})" if target_inst else ""
                     )
@@ -773,6 +810,8 @@ class Daemon:
                     )
                     if self.display_mode == "gui" and self.auto_follow and target_cell and target_view:
                         self._focus_view(self.sandbox.name, target_cell, target_view, target_inst)
+                elif method == "ws.diff" and isinstance(result, dict):
+                    result["provenance"] = self.provenance.summary(self.sandbox.active_project)
                 elif method == "ws.snapshot":
                     self._emit(
                         "snapshot",
@@ -781,6 +820,7 @@ class Daemon:
                         snapshot=result,
                     )
                 elif method == "ws.restore":
+                    self.provenance.bump_view(self.sandbox.active_project, "both", reason="ws.restore")
                     valid_views = set(result.get("cells_views") or [])
                     if self.focus and (
                         self.focus.get("lib") != self.sandbox.name
@@ -806,6 +846,7 @@ class Daemon:
                         branch=result,
                     )
                 elif method == "ws.switch":
+                    self.provenance.bump_view(self.sandbox.active_project, "both", reason="ws.switch")
                     valid_views = set(result.get("cells_views") or [])
                     if self.focus and (
                         self.focus.get("lib") != self.sandbox.name
@@ -904,6 +945,20 @@ class Daemon:
                     timeout=float(params.get("timeout", 300.0)),
                     out_card=out_card,
                 )
+                v_mode = str(params.get("mode") or "drc").lower()
+                v_deps = ("layout",) if v_mode == "drc" else ("schematic", "layout")
+                rep = result.get("report") if isinstance(result, dict) else {}
+                self.provenance.record_artifact(
+                    self.sandbox.active_project,
+                    f"verify_{v_mode}",
+                    depends_on=v_deps,
+                    meta={
+                        "cell": params["cell"],
+                        "engine": result.get("engine") if isinstance(result, dict) else None,
+                        "clean": rep.get("clean") if isinstance(rep, dict) else None,
+                        "status": rep.get("status") if isinstance(rep, dict) else None,
+                    },
+                )
                 if isinstance(result, dict) and result.get("card"):
                     self._emit(
                         "review.card",
@@ -945,7 +1000,15 @@ class Daemon:
                 result = evaluate(self.bridge, **params)
                 self._emit("eval", "Executed SKILL expression")
                 return result
-            return inspect_oa(self.bridge, method, params, work_dir=self.work_dir)
+            out = inspect_oa(self.bridge, method, params, work_dir=self.work_dir)
+            if method == "inspect.netlist" and isinstance(out, dict):
+                self.provenance.record_artifact(
+                    self.sandbox.active_project,
+                    "netlist_export",
+                    depends_on=("schematic",),
+                    meta={"cell": params.get("cell"), "oa_hash": out.get("oa_hash")},
+                )
+            return out
         except SessionLost:
             self.stop_session(graceful=False)
             raise

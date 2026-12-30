@@ -209,6 +209,7 @@ class JobQueue:
                     input_file=str(in_path),
                     param_specs=params.get("param"),
                     corners=params.get("corners"),
+                    corner_map=params.get("corner_map"),
                     temps=params.get("temps"),
                     ac_signal=params.get("ac_signal"),
                     tran_signal=params.get("tran_signal"),

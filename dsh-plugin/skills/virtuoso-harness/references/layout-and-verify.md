@@ -2,14 +2,15 @@
 
 All back-end edits stay strictly inside an active **Scratch** library, follow the `agent`/`human` control mode boundary, and stream live updates to Virtuoso Live Stage.
 
-## 1. Inspecting a Layout
+## 1. Inspecting a Layout & PCell / Block Terminals
 
 ```sh
 vh inspect cell LIB CELL layout --geo
+vh inspect cell LIB CELL layout --terminals
 vh inspect cell LIB CELL layout --layers M1,M2 --bbox 0,0,40,30
 ```
 
-Returns `instances`, `pins`, `nets`, `layers` (shape counts per LPP), `vias`, `mosaics`, `pr_boundary`, and `bbox`.
+Returns `instances`, `pins`, `nets`, `layers` (shape counts per LPP), `vias`, `mosaics`, `pr_boundary`, and `bbox`. With `--terminals`, also returns transformed `layout_terminals` (per-instance `G/S/D` or hierarchical block pin bboxes, recommended tap `(x,y)`, M1/M2 landing pads, and DFM `via_rc`) without writing raw SKILL.
 
 ## 2. Structural Edits in Scratch (`vh edit patch`)
 
@@ -62,9 +63,20 @@ Use top-level patch flags inside `vh edit patch`:
 }
 ```
 Supported layout ops:
-- Local edits: `place_inst`, `place_mosaic`, `move_inst`, `rotate_inst`, `copy_inst`, `delete_inst`, `delete_insts`, `move_group`, `copy_group`, `delete_shapes`, `clear_routing`
-- Analog primitives: `place_matched_pair` (`interdigitated` / `common_centroid` + `dummies` + auto-pitch), `bus_multifinger` (auto S/D/G strapping with vias), `add_guard_ring`, `add_well_tap`, `route_bus` (multi-layer Manhattan routing with auto-vias)
+- Local edits: `place_inst` (with native `pcell_params`), `place_block` (hierarchical sub-block with `align_to: {inst, side, gap}`), `place_mosaic`, `abut_row` (row packing / `share_diffusion` / `symmetric_axis`), `move_inst`, `rotate_inst`, `copy_inst`, `delete_inst`, `delete_insts`, `move_group`, `copy_group`, `delete_shapes`, `clear_routing`
+- Analog primitives & DRC-aware routing:
+  - `place_matched_pair` (`interdigitated` / `common_centroid` + `dummies` + auto-pitch), `bus_multifinger`, `add_well_tap`, `route_bus`
+  - `add_guard_ring`: supports foundry-native via-array 360° rings when `via_name` is given (e.g. `{"op":"add_guard_ring","instances":[...],"via_name":"M1_NW","rows":3,"enclosure":1.4,"well_layer":"NW","net":"vdd"}`) with auto-introspected corner frame bridging and optional `sides` (`["left","right","bottom"]`) for nested shields
+  - `layout_route`: DRC-aware, mirror-symmetric, redundant-via M2/M3 analog router (`nets`, `symmetric_pairs: [{nets:[a,b], axis, trunk_offset}]`, `local_straps`, `power_nets`, `auto_connect_blocks: true`, `replace_nets`) tagging every shape/via with `vhRouteNet`
+- Incremental ECO & Rip-up:
+  - `ripup_nets`: surgically removes only shapes/vias tagged `vhRouteNet` for the listed nets
+  - `eco_update_inst`: in-place PCell parameter update preserving placement and untouched routing
+  - `eco_sync`: compares schematic vs layout devices (supporting `_A/_B` split units), updates resized PCells in-place, and optionally rips up & reroutes only `affected_nets`
 - Shapes: `rect`, `path`, `polygon`, `via`, `pin`, `label`.
+
+### Design Provenance & Multi-Vt PVT Sweeps
+- `vh daemon status` and `vh ws diff` automatically report `provenance` (`schematic_rev`, `layout_rev`, `stale_artifacts`), flagging out-of-date simulations or DRC/LVS runs immediately after edits, restores, or branch switches.
+- `vh sim sweep BASE.scs --corners tt,ff,ss,sf,fs --temps -40,27,85 --ac-signal out --max-runs 16` preserves multi-Vt & passive model suffixes (`tt_lvt -> ss_lvt`, `tt_hvt -> ss_hvt`, `sf_res -> tt_res` fallback) automatically and returns cross-corner `diagnostics.worst_case` bottleneck analysis.
 
 ## 3. High-Res Layout Snapshots with Auto-ROI & DRC Reports
 

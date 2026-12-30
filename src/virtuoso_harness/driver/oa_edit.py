@@ -470,6 +470,21 @@ def _compile_op(op: dict) -> str:
         insts = op.get("instances")
         bbox_expr = _skill_list([float(v) for v in bbox]) if bbox is not None else "nil"
         insts_expr = _skill_list([str(n) for n in insts]) if insts else "nil"
+        if op.get("via_name"):
+            via_name = str(op["via_name"])
+            rows = int(op.get("rows", 3))
+            via_pitch = float(op.get("via_pitch", 0.20))
+            enclosure = float(op.get("enclosure", 1.2))
+            sides = op.get("sides")
+            sides_expr = _skill_list([str(s).lower() for s in sides]) if sides else "nil"
+            well_layer = str(op.get("well_layer", ""))
+            well_enc = float(op.get("well_enclosure", 0.80))
+            net_name = str(op.get("net", ""))
+            tag_name = str(op.get("tag", via_name))
+            return (
+                f"vhAddViaGuardRing(cv {bbox_expr} {insts_expr} {q(via_name)} {rows} {via_pitch:g} "
+                f"{enclosure:g} {sides_expr} {q(well_layer)} {well_enc:g} {q(net_name)} {q(tag_name)})"
+            )
         ring_type = str(op.get("ring_type", "p")).lower()
         default_imp = "PP" if ring_type.startswith("p") else "NP"
         od_layer = str(op.get("od_layer", "OD"))
@@ -485,6 +500,47 @@ def _compile_op(op: dict) -> str:
             f"vhAddGuardRing(cv {bbox_expr} {insts_expr} {q(od_layer)} {q(imp_layer)} "
             f"{q(m1_layer)} {q(cont_layer)} {width:g} {enclosure:g} {c_size:g} {c_space:g} {q(net_name)})"
         )
+
+    if kind == "abut_row":
+        insts = [str(n) for n in op["instances"]]
+        if not insts:
+            raise ValueError("abut_row requires non-empty instances list")
+        gap = float(op.get("gap", 0.0))
+        align = str(op.get("align", "bottom")).lower()
+        sym_axis = f"{float(op['symmetric_axis']):g}" if op.get("symmetric_axis") is not None else "nil"
+        share_diff = "t" if op.get("share_diffusion", False) else "nil"
+        return f"vhAbutRow(cv {_skill_list(insts)} {gap:g} {q(align)} {sym_axis} {share_diff})"
+
+    if kind == "place_block":
+        align_to = op.get("align_to") or {}
+        if align_to and align_to.get("inst"):
+            return (
+                f"vhPlaceBlockAligned(cv {q(op['lib'])} {q(op['cell'])} {q(op.get('view', 'layout'))} "
+                f"{q(op['name'])} {q(str(align_to['inst']))} {q(str(align_to.get('side', 'right')).lower())} "
+                f"{float(align_to.get('gap', 2.0)):g} {q(op.get('orient', 'R0'))})"
+            )
+        xy = op.get("xy", [0.0, 0.0])
+        return layout_ops.layout_create_param_inst(
+            op["lib"],
+            op["cell"],
+            op.get("view", "layout"),
+            op["name"],
+            float(xy[0]),
+            float(xy[1]),
+            op.get("orient", "R0"),
+        )
+
+    if kind == "ripup_nets":
+        nets = [str(n) for n in (op.get("nets") or [])]
+        if not nets:
+            raise ValueError("ripup_nets requires non-empty nets list")
+        return f"vhRipupNets(cv {_skill_list(nets)})"
+
+    if kind == "eco_update_inst":
+        updates = op.get("pcell_params") or op.get("params") or {}
+        if not updates:
+            raise ValueError("eco_update_inst requires non-empty pcell_params/params dict")
+        return f"vhEcoUpdateInst(cv {q(op['name'])} {_skill_param_pairs(updates)})"
 
     if kind == "add_well_tap":
         xy = op["xy"]
@@ -642,6 +698,8 @@ def apply_ops(bridge, scratch: str, cell: str, view: str, ops: list[dict]) -> di
     total_applied = 0
     last_counter = None
     routing_summary = None
+    layout_routing_summary = None
+    eco_summary = None
 
     def _flush_regular():
         nonlocal total_applied, last_counter
@@ -658,6 +716,70 @@ def apply_ops(bridge, scratch: str, cell: str, view: str, ops: list[dict]) -> di
         if isinstance(res, list) and len(res) > 3:
             last_counter = res[3]
         regular_batch.clear()
+
+    def _run_layout_route(item: dict) -> dict:
+        nonlocal last_counter
+        from . import layout_router
+        from ..oob import verify_pipeline
+
+        replace_nets = [str(n) for n in (item.get("replace_nets") or [])]
+        if item.get("replace_existing") and not replace_nets and isinstance(item.get("nets"), dict):
+            replace_nets = [str(n) for n in item["nets"].keys()]
+        if replace_nets:
+            call(
+                bridge,
+                "vhApplyOps",
+                scratch,
+                cell,
+                view,
+                f"vhRipupNets(cv {_skill_list(replace_nets)})",
+            )
+
+        raw_terms = call(bridge, "vhLayoutTerminals", scratch, cell, view)
+        raw_obs = call(bridge, "vhLayoutObstacles", scratch, cell, view, replace_nets)
+        tc = {}
+        try:
+            tc = verify_pipeline.parse_tech_constraints(call(bridge, "vhTechConstraints", scratch))
+        except HarnessError:
+            tc = {}
+
+        plan = layout_router.plan_layout_routes(
+            raw_terms,
+            raw_obs,
+            nets=item.get("nets"),
+            symmetric_pairs=item.get("symmetric_pairs"),
+            local_straps=item.get("local_straps"),
+            power_nets=item.get("power_nets"),
+            auto_connect_blocks=bool(item.get("auto_connect_blocks", False)),
+            tech_constraints=tc,
+            redundant_vias=bool(item.get("redundant_vias", True)),
+            m1_layer=str(item.get("m1_layer", "M1")),
+            m2_layer=str(item.get("m2_layer", "M2")),
+            m3_layer=str(item.get("m3_layer", "M3")),
+            via1_name=str(item.get("via1_name", "M2_M1")),
+            via2_name=str(item.get("via2_name", "M3_M2")),
+            m2_width=item.get("m2_width"),
+            m3_width=item.get("m3_width"),
+            min_spacing=item.get("min_spacing"),
+            route_pins=item.get("pins"),
+        )
+        rects_created = 0
+        vias_created = 0
+        if plan["route_ops"]:
+            apply_res = call(bridge, "vhApplyLayoutRoutes", scratch, cell, view, plan["route_ops"])
+            if isinstance(apply_res, list) and len(apply_res) >= 6:
+                last_counter = apply_res[3]
+                rects_created = int(apply_res[4] or 0)
+                vias_created = int(apply_res[5] or 0)
+        return {
+            "routed_nets": plan["routed_nets"],
+            "failed_nets": plan["failed_nets"],
+            "symmetry": plan["symmetry"],
+            "spacing_warnings": plan["spacing_warnings"],
+            "rules_used": plan["rules_used"],
+            "rects_created": rects_created,
+            "vias_created": vias_created,
+        }
 
     for item in ops:
         kind = str(item.get("op") or "").strip().lower()
@@ -701,6 +823,108 @@ def apply_ops(bridge, scratch: str, cell: str, view: str, ops: list[dict]) -> di
                 "wires_created": wires_created,
                 "labels_created": labels_created,
             }
+        elif kind == "layout_route":
+            _flush_regular()
+            layout_routing_summary = _run_layout_route(item)
+            total_applied += 1
+        elif kind == "eco_sync":
+            _flush_regular()
+            from . import layout_router, oa_netlist
+
+            src_view = str(item.get("source_view", "schematic"))
+            apply_changes = bool(item.get("apply", True))
+            do_reroute = bool(item.get("reroute", False))
+            nl = oa_netlist.export_netlist(bridge, scratch, cell, src_view, subckt=True)
+            sch_top = (nl.get("cells") or {}).get(cell) or {}
+            sch_insts = {inst["name"]: inst for inst in (sch_top.get("instances") or [])}
+
+            raw_terms = call(bridge, "vhLayoutTerminals", scratch, cell, view)
+            term_info = layout_router.extract_terminal_taps(raw_terms)
+            lay_insts = {inst["name"]: inst for inst in term_info["instances"]}
+
+            # Map schematic device -> matching layout unit(s) (exact or <NAME>_A/_B/_0 split units)
+            sch_to_lay: dict[str, list[str]] = {}
+            matched_lay: set[str] = set()
+            for sname in sorted(sch_insts):
+                if sname in lay_insts:
+                    sch_to_lay[sname] = [sname]
+                    matched_lay.add(sname)
+                else:
+                    prefix = sname + "_"
+                    units = sorted(
+                        ln for ln in lay_insts if ln.startswith(prefix) and ln not in matched_lay
+                    )
+                    if units:
+                        sch_to_lay[sname] = units
+                        matched_lay.update(units)
+
+            added_in_sch = sorted(s for s in sch_insts if s not in sch_to_lay)
+            extra_in_lay = sorted(
+                ln for ln, lrec in lay_insts.items() if ln not in matched_lay and not lrec.get("is_block")
+            )
+            resized: list[dict] = []
+            affected_nets: set[str] = set()
+            eco_stmts: list[str] = []
+
+            for sname, units in sch_to_lay.items():
+                sp = sch_insts[sname].get("params") or {}
+                s_nodes = sch_insts[sname].get("nodes") or []
+                n_units = len(units)
+                sch_l = sp.get("l")
+                sch_nf_raw = sp.get("nf") or sp.get("fingers") or "1"
+                try:
+                    sch_nf_tot = max(1, int(round(float(str(sch_nf_raw)))))
+                except ValueError:
+                    sch_nf_tot = 1
+                per_unit_nf = max(1, sch_nf_tot // n_units) if (sch_nf_tot % n_units == 0) else None
+
+                for uname in units:
+                    lp = lay_insts[uname].get("params") or {}
+                    updates = {}
+                    before = {}
+                    if sch_l and "l" in lp and not values_equivalent(lp["l"], sch_l):
+                        updates["l"] = str(sch_l)
+                        before["l"] = lp["l"]
+                    if per_unit_nf is not None and "fingers" in lp:
+                        try:
+                            cur_f = int(round(float(str(lp["fingers"]))))
+                        except ValueError:
+                            cur_f = None
+                        if cur_f is not None and cur_f != per_unit_nf:
+                            updates["fingers"] = str(per_unit_nf)
+                            before["fingers"] = lp["fingers"]
+                    if updates:
+                        resized.append(
+                            {"layout_inst": uname, "schematic_inst": sname, "before": before, "after": updates}
+                        )
+                        affected_nets.update(str(n) for n in s_nodes if n)
+                        if apply_changes:
+                            eco_stmts.append(f"vhEcoUpdateInst(cv {q(uname)} {_skill_param_pairs(updates)})")
+
+            if eco_stmts and apply_changes:
+                res = call(bridge, "vhApplyOps", scratch, cell, view, "progn(" + " ".join(eco_stmts) + " t)")
+                if isinstance(res, list) and len(res) > 3:
+                    last_counter = res[3]
+
+            eco_reroute_res = None
+            if do_reroute and affected_nets and isinstance(item.get("nets"), dict):
+                sub_nets = {k: v for k, v in item["nets"].items() if k in affected_nets}
+                if sub_nets:
+                    eco_reroute_res = _run_layout_route(
+                        {**item, "nets": sub_nets, "replace_nets": sorted(sub_nets.keys())}
+                    )
+
+            eco_summary = {
+                "source_view": src_view,
+                "applied": apply_changes,
+                "resized": resized,
+                "added_in_schematic": added_in_sch,
+                "extra_in_layout": extra_in_lay,
+                "affected_nets": sorted(affected_nets),
+                "in_sync": not (resized or added_in_sch or extra_in_lay),
+                **({"reroute": eco_reroute_res} if eco_reroute_res is not None else {}),
+            }
+            total_applied += 1
         else:
             regular_batch.append(item)
 
@@ -714,6 +938,10 @@ def apply_ops(bridge, scratch: str, cell: str, view: str, ops: list[dict]) -> di
     }
     if routing_summary is not None:
         out["routing"] = routing_summary
+    if layout_routing_summary is not None:
+        out["layout_routing"] = layout_routing_summary
+    if eco_summary is not None:
+        out["eco"] = eco_summary
     return out
 
 

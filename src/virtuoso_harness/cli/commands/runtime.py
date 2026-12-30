@@ -238,6 +238,11 @@ def register(commands, options):
     for name in ("lib", "cell", "view"):
         cell.add_argument(name)
     cell.add_argument("--geo", action="store_true")
+    cell.add_argument(
+        "--terminals",
+        action="store_true",
+        help="For layout views, return transformed PCell/block terminal metal geometry & recommended tap/via pads",
+    )
     cell.add_argument("--layers", help="Comma-separated layout layer names/LPPs to filter")
     cell.add_argument("--bbox", metavar="X1,Y1,X2,Y2", help="Spatial filter in microns")
     cdf = command(inspect, "cdf", "inspect.cdf")
@@ -496,13 +501,18 @@ def register(commands, options):
         metavar="NAME=v1,v2,...",
         help="Parameter sweep axis (repeatable, e.g. --param vcm=0.45,0.6,0.75)",
     )
-    sweep.add_argument("--corners", help="Comma-separated PDK model corners (e.g. tt,ff,ss)")
+    sweep.add_argument("--corners", help="Comma-separated PDK model corners (e.g. tt,ff,ss,sf,fs; preserves multi-Vt suffixes automatically)")
+    sweep.add_argument(
+        "--corner-map",
+        dest="corner_map",
+        help='Optional JSON map of base corner -> section suffix overrides (e.g. \'{"sf":{"_res":"tt_res"}}\')',
+    )
     sweep.add_argument("--temps", help="Comma-separated temperatures in C (e.g. -40,27,125)")
     sweep.add_argument("--ac-signal", dest="ac_signal", help="Optional AC output signal to score across sweep")
     sweep.add_argument("--tran-signal", dest="tran_signal", help="Optional transient signal to score")
     sweep.add_argument("--spec", help="Optional JSON spec rules or @path.json")
     sweep.add_argument("--vds-margin", dest="vds_margin", type=float, default=0.04)
-    sweep.add_argument("--max-runs", dest="max_runs", type=int, default=16, help="Safety cap (<=32)")
+    sweep.add_argument("--max-runs", dest="max_runs", type=int, default=16, help="Safety cap (<=48)")
     sweep.add_argument(
         "--no-wait", dest="wait", action="store_false", default=True, help="Return run_ids immediately"
     )

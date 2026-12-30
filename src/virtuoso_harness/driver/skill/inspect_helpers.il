@@ -1860,3 +1860,447 @@ procedure(vhApplyRoutedWires(lib cell view routeSpecs replaceExisting keepLabels
       vhRelease(cv))
   )
 )
+
+; ---- Deep-Water Analog Layout & Hierarchy Helpers (Pillars 1-3) ----
+
+procedure(vhSnapGrid(v @optional (grid 0.005))
+  float(round(vhToFloat(v) / grid)) * grid
+)
+
+procedure(vhLayoutTerminals(lib cell view)
+  let((cv instRows pinRows)
+    cv = vhOpenRead(lib cell view)
+    unwindProtect(
+      progn(
+        foreach(inst cv~>instances
+          let((master xform tRows mRows isBlock pRows)
+            master = inst~>master
+            xform = inst~>transform
+            isBlock = !vhIsLeafMaster(inst~>libName inst~>cellName)
+            when(master
+              foreach(term master~>terminals
+                let((pBoxes pLayer)
+                  foreach(pin term~>pins
+                    when(pin~>fig && pin~>fig~>bBox
+                      pLayer = pin~>fig~>layerName
+                      pBoxes = cons(
+                        list(pin~>fig~>layerName pin~>fig~>purpose
+                             dbTransformBBox(pin~>fig~>bBox xform))
+                        pBoxes)))
+                  tRows = cons(list(term~>name term~>direction reverse(pBoxes)) tRows)))
+              foreach(sh master~>shapes
+                when(sh~>purpose == "drawing" && sh~>bBox
+                     && member(sh~>layerName '("M1" "M2" "M3" "MET1" "MET2" "MET3" "metal1" "metal2" "metal3"))
+                  let((nname)
+                    nname = when(sh~>net sh~>net~>name)
+                    when(nname && nname != ""
+                      mRows = cons(
+                        list(nname sh~>layerName dbTransformBBox(sh~>bBox xform))
+                        mRows))))))
+            foreach(p inst~>prop
+              when(p~>value != nil && p~>value != ""
+                   && member(p~>name '("w" "l" "wf" "fingers" "nf" "m" "segments" "leftDummyPoly" "rightDummyPoly"))
+                pRows = cons(list(p~>name p~>value) pRows)))
+            instRows = cons(
+              list(inst~>name inst~>libName inst~>cellName inst~>viewName
+                   inst~>xy inst~>orient inst~>bBox isBlock
+                   reverse(tRows) reverse(mRows) reverse(pRows))
+              instRows)))
+        foreach(term cv~>terminals
+          let((pBoxes)
+            foreach(pin term~>pins
+              when(pin~>fig && pin~>fig~>bBox
+                pBoxes = cons(list(pin~>fig~>layerName pin~>fig~>purpose pin~>fig~>bBox) pBoxes)))
+            pinRows = cons(list(term~>name term~>direction reverse(pBoxes)) pinRows)))
+        list(lib cell view cv~>bBox reverse(instRows) reverse(pinRows))
+      )
+      dbClose(cv))
+  )
+)
+
+procedure(vhLayoutObstacles(lib cell view skipNets)
+  let((cv skipTbl shapeRows viaRows)
+    skipTbl = makeTable("vhSkipObs" nil)
+    foreach(sn skipNets
+      when(stringp(sn) skipTbl[sn] = t))
+    cv = vhOpenRead(lib cell view)
+    unwindProtect(
+      progn(
+        foreach(sh cv~>shapes
+          when(sh~>purpose == "drawing" && sh~>bBox
+               && member(sh~>layerName '("M1" "M2" "M3" "M4" "MET1" "MET2" "MET3" "MET4"))
+            let((rp rnet)
+              rp = dbGetPropByName(sh "vhRouteNet")
+              rnet = when(rp rp~>value)
+              unless(rnet && skipTbl[rnet]
+                shapeRows = cons(list(sh~>layerName sh~>bBox rnet) shapeRows)))))
+        foreach(v cv~>vias
+          when(v~>bBox
+            let((rp rnet vname)
+              rp = dbGetPropByName(v "vhRouteNet")
+              rnet = when(rp rp~>value)
+              vname = when(v~>viaHeader v~>viaHeader~>viaDefName)
+              unless(rnet && skipTbl[rnet]
+                viaRows = cons(list(vname v~>origin v~>bBox rnet) viaRows)))))
+        list(cv~>bBox reverse(shapeRows) reverse(viaRows))
+      )
+      dbClose(cv))
+  )
+)
+
+procedure(vhAddViaGuardRing(cv bbox targetInsts viaName rows viaPitch enclosure
+    sides wellLayer wellEnc netName tagName)
+  let((vd x0 y0 x1 y1 rx0 ry0 rx1 ry1 cx cy nRows pitch enc
+       doTop doBot doLeft doRight hCols vRows created sampleVia
+       layerHalfW wellPad tag)
+    vd = vhFindViaDef(cv viaName)
+    unless(vd vhFail("E_SANDBOX" sprintf(nil "Guard ring viaDef not found: %s" viaName)))
+    nRows = max(1 if(numberp(rows) rows 3))
+    pitch = if(numberp(viaPitch) && viaPitch > 0 then float(viaPitch) else 0.20)
+    enc = if(numberp(enclosure) && enclosure >= 0 then float(enclosure) else 1.2)
+    wellPad = if(numberp(wellEnc) && wellEnc >= 0 then float(wellEnc) else 0.80)
+    tag = if(stringp(tagName) && tagName != "" then tagName else viaName)
+
+    cond(
+      (bbox && listp(bbox) && length(bbox) == 4
+        x0 = vhToFloat(car(bbox))   y0 = vhToFloat(cadr(bbox))
+        x1 = vhToFloat(caddr(bbox)) y1 = vhToFloat(cadddr(bbox)))
+      (targetInsts
+        foreach(iname targetInsts
+          let((inst ib)
+            inst = dbFindAnyInstByName(cv iname)
+            when(inst && inst~>bBox
+              ib = inst~>bBox
+              x0 = if(x0 then min(x0 vhToFloat(caar(ib))) else vhToFloat(caar(ib)))
+              y0 = if(y0 then min(y0 vhToFloat(cadar(ib))) else vhToFloat(cadar(ib)))
+              x1 = if(x1 then max(x1 vhToFloat(caadr(ib))) else vhToFloat(caadr(ib)))
+              y1 = if(y1 then max(y1 vhToFloat(cadadr(ib))) else vhToFloat(cadadr(ib))))))
+        unless(x0 vhFail("E_SANDBOX" "Guard ring target instances not found")))
+      (t vhFail("E_SANDBOX" "add_guard_ring requires bbox or instances")))
+
+    ; Centerlines of the 4 ring rails on 5nm grid
+    rx0 = vhSnapGrid(x0 - enc)
+    ry0 = vhSnapGrid(y0 - enc)
+    rx1 = vhSnapGrid(x1 + enc)
+    ry1 = vhSnapGrid(y1 + enc)
+    cx = vhSnapGrid((rx0 + rx1) / 2.0)
+    cy = vhSnapGrid((ry0 + ry1) / 2.0)
+
+    doTop   = if(sides then member("top" sides) != nil else t)
+    doBot   = if(sides then member("bottom" sides) != nil else t)
+    doLeft  = if(sides then member("left" sides) != nil else t)
+    doRight = if(sides then member("right" sides) != nil else t)
+
+    hCols = max(nRows fix((rx1 - rx0) / pitch) + nRows)
+    vRows = max(nRows fix((ry1 - ry0 - float(nRows) * pitch - 0.04) / pitch))
+    created = nil
+
+    ; Optional enclosing well layer (e.g. NW)
+    when(stringp(wellLayer) && wellLayer != ""
+      let((wr)
+        wr = dbCreateRect(cv list(wellLayer "drawing")
+          list(list(vhSnapGrid(rx0 - wellPad) vhSnapGrid(ry0 - wellPad))
+               list(vhSnapGrid(rx1 + wellPad) vhSnapGrid(ry1 + wellPad))))
+        when(wr dbReplaceProp(wr "vhGuardRing" "string" tag))))
+
+    when(doBot
+      let((v)
+        v = dbCreateVia(cv vd list(cx ry0) "R0"
+              list(list("cutRows" nRows) list("cutColumns" hCols)))
+        when(v dbReplaceProp(v "vhGuardRing" "string" tag) created = cons(v created))))
+    when(doTop
+      let((v)
+        v = dbCreateVia(cv vd list(cx ry1) "R0"
+              list(list("cutRows" nRows) list("cutColumns" hCols)))
+        when(v dbReplaceProp(v "vhGuardRing" "string" tag) created = cons(v created))))
+    when(doLeft
+      let((v)
+        v = dbCreateVia(cv vd list(rx0 cy) "R0"
+              list(list("cutRows" vRows) list("cutColumns" nRows)))
+        when(v dbReplaceProp(v "vhGuardRing" "string" tag) created = cons(v created))))
+    when(doRight
+      let((v)
+        v = dbCreateVia(cv vd list(rx1 cy) "R0"
+              list(list("cutRows" vRows) list("cutColumns" nRows)))
+        when(v dbReplaceProp(v "vhGuardRing" "string" tag) created = cons(v created))))
+
+    ; Introspect actual via master layers to draw seamless notch-free corner-bridging frames (100% PDK-agnostic)
+    layerHalfW = makeTable("vhGrHw" nil)
+    sampleVia = car(created)
+    when(sampleVia
+      let((mShapes isHoriz)
+        isHoriz = (caadr(sampleVia~>bBox) - caar(sampleVia~>bBox)) >= (cadadr(sampleVia~>bBox) - cadar(sampleVia~>bBox))
+        mShapes = car(errset(sampleVia~>viaHeader~>master~>shapes nil))
+        foreach(ms mShapes
+          when(ms~>purpose == "drawing" && ms~>bBox
+               && !member(ms~>layerName '("CO" "CONT" "VIA" "VIA1" "VIA2" "VIA3" "VIA4" "VIA5" "VIA6" "NW" "NWELL" "PW" "PWELL" "DNW"))
+            let((ln bb span hw prev)
+              ln = ms~>layerName
+              bb = ms~>bBox
+              span = if(isHoriz then (cadadr(bb) - cadar(bb)) else (caadr(bb) - caar(bb)))
+              hw = vhSnapGrid(span / 2.0 + 0.015)
+              prev = layerHalfW[ln]
+              when(!prev || hw > prev
+                layerHalfW[ln] = hw))))))
+    ; Guarantee M1 and OD are always bridged even on virtual stdVias without master~>shapes
+    unless(layerHalfW["M1"]
+      layerHalfW["M1"] = vhSnapGrid(float(nRows) * pitch / 2.0))
+    unless(layerHalfW["OD"]
+      layerHalfW["OD"] = vhSnapGrid(float(nRows) * pitch / 2.0))
+
+    foreach(ln layerHalfW
+      let((hw r)
+        hw = layerHalfW[ln]
+        when(doBot
+          r = dbCreateRect(cv list(ln "drawing")
+            list(list(vhSnapGrid(rx0 - hw) vhSnapGrid(ry0 - hw))
+                 list(vhSnapGrid(rx1 + hw) vhSnapGrid(ry0 + hw))))
+          when(r dbReplaceProp(r "vhGuardRing" "string" tag)))
+        when(doTop
+          r = dbCreateRect(cv list(ln "drawing")
+            list(list(vhSnapGrid(rx0 - hw) vhSnapGrid(ry1 - hw))
+                 list(vhSnapGrid(rx1 + hw) vhSnapGrid(ry1 + hw))))
+          when(r dbReplaceProp(r "vhGuardRing" "string" tag)))
+        when(doLeft
+          r = dbCreateRect(cv list(ln "drawing")
+            list(list(vhSnapGrid(rx0 - hw) vhSnapGrid(ry0 - hw))
+                 list(vhSnapGrid(rx0 + hw) vhSnapGrid(ry1 + hw))))
+          when(r dbReplaceProp(r "vhGuardRing" "string" tag)))
+        when(doRight
+          r = dbCreateRect(cv list(ln "drawing")
+            list(list(vhSnapGrid(rx1 - hw) vhSnapGrid(ry0 - hw))
+                 list(vhSnapGrid(rx1 + hw) vhSnapGrid(ry1 + hw))))
+          when(r dbReplaceProp(r "vhGuardRing" "string" tag)))))
+
+    when(stringp(netName) && netName != ""
+      dbCreateLabel(cv list("M1" "label") list(cx if(doBot ry0 ry1))
+        netName "centerCenter" "R0" "stick" 0.25))
+
+    list(list(rx0 ry0) list(rx1 ry1) length(created))
+  )
+)
+
+procedure(vhInstActiveBBox(inst)
+  let((master xform x0 y0 x1 y1)
+    master = inst~>master
+    xform = inst~>transform
+    when(master
+      foreach(sh master~>shapes
+        when(sh~>purpose == "drawing" && sh~>bBox
+             && member(sh~>layerName '("OD" "DIFF" "ACTIVE" "diff" "od"))
+          let((tb)
+            tb = dbTransformBBox(sh~>bBox xform)
+            x0 = if(x0 then min(x0 vhToFloat(caar(tb))) else vhToFloat(caar(tb)))
+            y0 = if(y0 then min(y0 vhToFloat(cadar(tb))) else vhToFloat(cadar(tb)))
+            x1 = if(x1 then max(x1 vhToFloat(caadr(tb))) else vhToFloat(caadr(tb)))
+            y1 = if(y1 then max(y1 vhToFloat(cadadr(tb))) else vhToFloat(cadadr(tb)))))))
+    if(x0 then list(list(x0 y0) list(x1 y1)) else inst~>bBox)
+  )
+)
+
+procedure(vhAbutRow(cv instNames gap alignMode symAxis shareDiffusion)
+  let((insts curX refY bb ox oy dx dy totalX0 totalX1 shiftX)
+    foreach(nm instNames
+      let((i)
+        i = dbFindAnyInstByName(cv nm)
+        unless(i vhFail("E_SANDBOX" sprintf(nil "abut_row instance not found: %s" nm)))
+        insts = cons(i insts)))
+    insts = reverse(insts)
+    when(insts
+      bb = if(shareDiffusion then vhInstActiveBBox(car(insts)) else car(insts)~>bBox)
+      curX = vhToFloat(caar(bb))
+      refY = if(alignMode == "center"
+               then (vhToFloat(cadar(bb)) + vhToFloat(cadadr(bb))) / 2.0
+               else vhToFloat(cadar(bb)))
+      foreach(i insts
+        let((ib ix0 iy0 ix1 iy1 targetY)
+          ib = if(shareDiffusion then vhInstActiveBBox(i) else i~>bBox)
+          ix0 = vhToFloat(caar(ib))
+          iy0 = vhToFloat(cadar(ib))
+          ix1 = vhToFloat(caadr(ib))
+          iy1 = vhToFloat(cadadr(ib))
+          dx = vhSnapGrid(curX - ix0)
+          targetY = if(alignMode == "center" then (iy0 + iy1) / 2.0 else iy0)
+          dy = vhSnapGrid(refY - targetY)
+          ox = vhToFloat(car(i~>xy))
+          oy = vhToFloat(cadr(i~>xy))
+          i~>xy = list(vhSnapGrid(ox + dx) vhSnapGrid(oy + dy))
+          curX = vhSnapGrid(curX + (ix1 - ix0) + vhToFloat(gap))))
+      when(numberp(symAxis)
+        foreach(i insts
+          let((ib)
+            ib = i~>bBox
+            totalX0 = if(totalX0 then min(totalX0 vhToFloat(caar(ib))) else vhToFloat(caar(ib)))
+            totalX1 = if(totalX1 then max(totalX1 vhToFloat(caadr(ib))) else vhToFloat(caadr(ib)))))
+        shiftX = vhSnapGrid(vhToFloat(symAxis) - (totalX0 + totalX1) / 2.0)
+        when(abs(shiftX) >= 0.005
+          foreach(i insts
+            i~>xy = list(vhSnapGrid(vhToFloat(car(i~>xy)) + shiftX) vhToFloat(cadr(i~>xy)))))))
+    length(insts)
+  )
+)
+
+procedure(vhPlaceBlockAligned(cv lib cell view name refInstName side gap orient)
+  let((master refInst inst rbb ibb dx dy g ori)
+    ori = if(stringp(orient) && orient != "" then orient else "R0")
+    g = vhToFloat(or(gap 2.0))
+    master = dbOpenCellViewByType(lib cell view "" "r")
+    unless(master vhFail("E_SANDBOX" sprintf(nil "Cannot open block master %s/%s/%s" lib cell view)))
+    unwindProtect(
+      progn(
+        inst = dbCreateInst(cv master name list(0.0 0.0) ori 1)
+        unless(inst vhFail("E_SKILL" sprintf(nil "dbCreateInst failed for block %s" name)))
+        when(stringp(refInstName) && refInstName != ""
+          refInst = dbFindAnyInstByName(cv refInstName)
+          unless(refInst vhFail("E_SANDBOX" sprintf(nil "Reference block not found: %s" refInstName)))
+          rbb = refInst~>bBox
+          ibb = inst~>bBox
+          cond(
+            (side == "right"
+              dx = vhSnapGrid(vhToFloat(caadr(rbb)) + g - vhToFloat(caar(ibb)))
+              dy = vhSnapGrid(vhToFloat(cadar(rbb)) - vhToFloat(cadar(ibb))))
+            (side == "left"
+              dx = vhSnapGrid(vhToFloat(caar(rbb)) - g - vhToFloat(caadr(ibb)))
+              dy = vhSnapGrid(vhToFloat(cadar(rbb)) - vhToFloat(cadar(ibb))))
+            (side == "top"
+              dx = vhSnapGrid(vhToFloat(caar(rbb)) - vhToFloat(caar(ibb)))
+              dy = vhSnapGrid(vhToFloat(cadadr(rbb)) + g - vhToFloat(cadar(ibb))))
+            (side == "bottom"
+              dx = vhSnapGrid(vhToFloat(caar(rbb)) - vhToFloat(caar(ibb)))
+              dy = vhSnapGrid(vhToFloat(cadar(rbb)) - g - vhToFloat(cadadr(ibb))))
+            (t dx = 0.0 dy = 0.0))
+          inst~>xy = list(dx dy))
+        list(inst~>name inst~>xy inst~>bBox)
+      )
+      dbClose(master))
+  )
+)
+
+procedure(vhRipupNets(cv netNames)
+  let((tbl delShapes delVias)
+    tbl = makeTable("vhRip" nil)
+    foreach(nm netNames
+      when(stringp(nm) tbl[nm] = t))
+    delShapes = 0
+    delVias = 0
+    foreach(sh copy(cv~>shapes)
+      let((rp)
+        rp = dbGetPropByName(sh "vhRouteNet")
+        when(rp && tbl[rp~>value]
+          errset(dbDeleteObject(sh) nil)
+          delShapes = delShapes + 1)))
+    foreach(v copy(cv~>vias)
+      let((rp)
+        rp = dbGetPropByName(v "vhRouteNet")
+        when(rp && tbl[rp~>value]
+          errset(dbDeleteObject(v) nil)
+          delVias = delVias + 1)))
+    list(delShapes delVias)
+  )
+)
+
+procedure(vhApplyLayoutRoutes(lib cell view routeOps)
+  let((cv nRects nVias)
+    cv = vhWritable(lib cell view)
+    nRects = 0
+    nVias = 0
+    unwindProtect(
+      progn(
+        foreach(op routeOps
+          let((kind)
+            kind = car(op)
+            cond(
+              (kind == "rect"
+                let((lyr purp bb netTag r)
+                  lyr = nth(1 op)
+                  purp = nth(2 op)
+                  bb = nth(3 op)
+                  netTag = nth(4 op)
+                  r = dbCreateRect(cv list(lyr purp)
+                        list(list(vhToFloat(nth(0 bb)) vhToFloat(nth(1 bb)))
+                             list(vhToFloat(nth(2 bb)) vhToFloat(nth(3 bb)))))
+                  when(r
+                    when(stringp(netTag) && netTag != ""
+                      dbReplaceProp(r "vhRouteNet" "string" netTag))
+                    nRects = nRects + 1)))
+              (kind == "via"
+                let((vname xy rows cols netTag vd v)
+                  vname = nth(1 op)
+                  xy = nth(2 op)
+                  rows = nth(3 op)
+                  cols = nth(4 op)
+                  netTag = nth(5 op)
+                  vd = vhFindViaDef(cv vname)
+                  unless(vd vhFail("E_SANDBOX" sprintf(nil "ViaDef not found: %s" vname)))
+                  v = dbCreateVia(cv vd list(vhToFloat(car(xy)) vhToFloat(cadr(xy))) "R0"
+                        list(list("cutRows" rows) list("cutColumns" cols)))
+                  when(v
+                    when(stringp(netTag) && netTag != ""
+                      dbReplaceProp(v "vhRouteNet" "string" netTag))
+                    nVias = nVias + 1)))
+              (kind == "pin"
+                let((pname pdir lyr purp lpurp bb lh cx cy net term fig)
+                  pname = nth(1 op)
+                  pdir = nth(2 op)
+                  lyr = nth(3 op)
+                  purp = nth(4 op)
+                  lpurp = nth(5 op)
+                  bb = nth(6 op)
+                  lh = vhToFloat(nth(7 op))
+                  cx = (vhToFloat(nth(0 bb)) + vhToFloat(nth(2 bb))) / 2.0
+                  cy = (vhToFloat(nth(1 bb)) + vhToFloat(nth(3 bb))) / 2.0
+                  net = dbMakeNet(cv pname)
+                  term = or(dbFindTermByName(cv pname) dbCreateTerm(net pname pdir))
+                  fig = dbCreateRect(cv list(lyr purp)
+                          list(list(vhToFloat(nth(0 bb)) vhToFloat(nth(1 bb)))
+                               list(vhToFloat(nth(2 bb)) vhToFloat(nth(3 bb)))))
+                  when(fig
+                    dbCreatePin(net fig pname)
+                    dbCreateLabel(cv list(lyr lpurp) list(cx cy) pname "centerCenter" "R0" "stick" lh)
+                    nRects = nRects + 1))))))
+        unless(dbSave(cv)
+          vhFail("E_CDF_VERIFY" "dbSave failed after layout_route"))
+        list(lib cell view dbGetCellViewCounter(cv) nRects nVias)
+      )
+      vhRelease(cv))
+  )
+)
+
+procedure(vhEcoUpdateInst(cv instName pcellUpdates)
+  let((inst ilib icell iview xy ori merged pList newInst)
+    inst = dbFindAnyInstByName(cv instName)
+    unless(inst vhFail("E_SANDBOX" sprintf(nil "ECO instance not found: %s" instName)))
+    ilib = inst~>libName
+    icell = inst~>cellName
+    iview = inst~>viewName
+    xy = inst~>xy
+    ori = inst~>orient
+    merged = makeTable("vhEcoP" nil)
+    foreach(p inst~>prop
+      when(stringp(p~>name) && !rexMatchp("^vh" p~>name)
+        merged[p~>name] = list(p~>valueType p~>value)))
+    foreach(pair pcellUpdates
+      let((pk pv)
+        pk = car(pair)
+        pv = cadr(pair)
+        merged[pk] = list("string" pv)))
+    foreach(k merged
+      let((entry vtype vval)
+        entry = merged[k]
+        vtype = car(entry)
+        vval = cadr(entry)
+        cond(
+          (vtype == "string" && stringp(vval)
+            pList = cons(list(k "string" vval) pList))
+          (vtype == "int" && fixp(vval)
+            pList = cons(list(k "int" vval) pList))
+          (vtype == "float" && numberp(vval)
+            pList = cons(list(k "float" float(vval)) pList))
+          (vtype == "boolean"
+            pList = cons(list(k "boolean" if(vval t nil)) pList)))))
+    dbDeleteObject(inst)
+    newInst = dbCreateParamInstByMasterName(cv ilib icell iview instName xy ori 1 pList)
+    unless(newInst vhFail("E_SKILL" sprintf(nil "ECO recreate failed for %s" instName)))
+    list(newInst~>name newInst~>xy newInst~>bBox)
+  )
+)

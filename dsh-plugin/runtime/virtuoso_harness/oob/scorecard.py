@@ -1275,23 +1275,88 @@ def build_scorecard(
     return scorecard
 
 
+_MODEL_SECTIONS_CACHE: dict[str, set[str]] = {}
+_CORNER_INCLUDE_RE = re.compile(
+    r'^(?P<prefix>[ \t]*include[ \t]+(?:(?P<q>["\'])(?P<qp>[^"\']+)(?P=q)|(?P<up>\S+))[^\n]*?\bsection\s*=\s*)(?P<sec>[A-Za-z0-9_.-]+)',
+    re.IGNORECASE | re.MULTILINE,
+)
+_CORNER_BASE_RE = re.compile(r"^(tt|ff|ss|sf|fs|typical|fast|slow)(_[A-Za-z0-9_.-]+)?$", re.IGNORECASE)
+_STAT_SEC_RE = re.compile(r"^(?:stat|mc)(?:$|_)", re.IGNORECASE)
+
+
+def _load_model_sections_set(model_path_str: str) -> set[str]:
+    if not model_path_str:
+        return set()
+    key = model_path_str.strip()
+    if key in _MODEL_SECTIONS_CACHE:
+        return _MODEL_SECTIONS_CACHE[key]
+    p = Path(key).expanduser()
+    secs: set[str] = set()
+    if p.is_file():
+        from . import pdk_index
+
+        secs = {s.lower() for s in pdk_index._scan_model_sections(p, limit=None)}
+    _MODEL_SECTIONS_CACHE[key] = secs
+    return secs
+
+
+def _resolve_corner_section(
+    old_sec: str,
+    target_corner: str,
+    model_path_str: str,
+    corner_map: dict | None = None,
+) -> str:
+    """Resolve a target corner name against a possibly suffixed multi-Vt/resistor model section."""
+    if _STAT_SEC_RE.match(old_sec):
+        return old_sec
+    c_low = target_corner.strip().lower()
+    m = _CORNER_BASE_RE.match(old_sec)
+    if m:
+        suffix = m.group(2) or ""
+        # Check explicit caller override first (e.g. {"sf": {"_res": "tt_res"}})
+        if isinstance(corner_map, dict):
+            ov_for_c = corner_map.get(target_corner) or corner_map.get(c_low)
+            if isinstance(ov_for_c, dict):
+                if suffix in ov_for_c:
+                    return str(ov_for_c[suffix])
+                if suffix.lower() in ov_for_c:
+                    return str(ov_for_c[suffix.lower()])
+            elif isinstance(ov_for_c, str) and not suffix:
+                return ov_for_c
+        cand = f"{target_corner}{suffix}"
+        available = _load_model_sections_set(model_path_str)
+        if not available or cand.lower() in available:
+            return cand
+        # Skewed corners (sf/fs) often lack suffixed passive sections (e.g. sf_res); fall back to tt<suffix>
+        tt_fb = f"tt{suffix}"
+        if suffix and tt_fb.lower() in available:
+            return tt_fb
+        return old_sec
+    # Non-standard base section name (e.g. nom/cor1): replace if target exists or file is virtual
+    available = _load_model_sections_set(model_path_str)
+    if not available or c_low in available:
+        return target_corner
+    return old_sec
+
+
 def generate_sweep_netlist(
     base_text: str,
     *,
     params: dict[str, str] | None = None,
     corner: str | None = None,
+    corner_map: dict | None = None,
     temp: str | None = None,
 ) -> str:
-    """Create a sweep-point Spectre netlist overriding parameters, model corner, and temperature."""
+    """Create a sweep-point Spectre netlist overriding parameters, multi-Vt model corners, and temperature."""
     text = base_text
     if corner:
-        # Replace section=... on include lines
-        text = re.sub(
-            r"(\binclude\b[^\n]*?\bsection\s*=\s*)([A-Za-z0-9_.-]+)",
-            rf"\g<1>{corner}",
-            text,
-            flags=re.IGNORECASE,
-        )
+        def _sub_corner(match: re.Match) -> str:
+            mpath = match.group("qp") or match.group("up") or ""
+            old_sec = match.group("sec")
+            new_sec = _resolve_corner_section(old_sec, corner, mpath, corner_map=corner_map)
+            return f"{match.group('prefix')}{new_sec}"
+
+        text = _CORNER_INCLUDE_RE.sub(_sub_corner, text)
     if params:
         remaining = dict(params)
         out_lines = []
@@ -1308,7 +1373,6 @@ def generate_sweep_netlist(
                 out_lines.append(line)
         if remaining:
             override_line = "parameters " + " ".join(f"{k}={v}" for k, v in remaining.items())
-            # Insert right after `simulator lang=spectre` if present, else at top
             inserted = False
             for idx, line in enumerate(out_lines):
                 if re.match(r"^\s*simulator\s+lang\s*=\s*spectre\b", line, flags=re.IGNORECASE):
@@ -1341,6 +1405,7 @@ def run_sweep(
     input_file: str,
     param_specs: list[str] | None = None,
     corners: str | None = None,
+    corner_map: dict | str | None = None,
     temps: str | None = None,
     ac_signal: str | None = None,
     tran_signal: str | None = None,
@@ -1350,11 +1415,20 @@ def run_sweep(
     wait: bool = True,
     timeout: float = 180.0,
 ) -> dict:
-    """Orchestrate bounded parameter/corner/temperature sweeps through JobQueue + Scorecard."""
+    """Orchestrate bounded multi-Vt parameter/corner/temperature sweeps with DSE bottleneck diagnostics."""
     src = (work_dir / Path(input_file).expanduser()).resolve()
     if not src.is_file():
         raise HarnessError("E_SIM", f"Base netlist not found: {src}")
     base_text = src.read_text(encoding="utf-8", errors="replace")
+
+    cmap_dict: dict | None = None
+    if isinstance(corner_map, dict):
+        cmap_dict = corner_map
+    elif isinstance(corner_map, str) and corner_map.strip():
+        raw_cm = corner_map.strip()
+        cmap_dict = json.loads(
+            Path(raw_cm[1:]).expanduser().read_text(encoding="utf-8") if raw_cm.startswith("@") else raw_cm
+        )
 
     axes: list[tuple[str, list[str]]] = []
     for raw in param_specs or []:
@@ -1375,11 +1449,11 @@ def run_sweep(
         raise HarnessError("E_SIM", "Supply at least one --param, --corners, or --temps sweep axis")
 
     combos = list(itertools.product(*(vals for _, vals in axes)))
-    cap = max(1, min(int(max_runs), 32))
+    cap = max(1, min(int(max_runs), 48))
     if len(combos) > cap:
         raise HarnessError(
             "E_SIM",
-            f"Sweep has {len(combos)} points, exceeding max_runs={cap}. Narrow axes or raise --max-runs (<=32).",
+            f"Sweep has {len(combos)} points, exceeding max_runs={cap}. Narrow axes or raise --max-runs (<=48).",
         )
 
     sweep_id = secrets.token_hex(4)
@@ -1405,7 +1479,13 @@ def run_sweep(
         label = "_".join(label_parts)
         safe_name = re.sub(r"[^A-Za-z0-9_.-]+", "_", label)
         case_file = sweep_dir / f"case_{idx:02d}_{safe_name}.scs"
-        case_text = generate_sweep_netlist(staged_base_text, params=p_map, corner=corner, temp=temp)
+        case_text = generate_sweep_netlist(
+            staged_base_text,
+            params=p_map,
+            corner=corner,
+            corner_map=cmap_dict,
+            temp=temp,
+        )
         case_file.write_text(case_text, encoding="utf-8")
         submitted = jobs.submit(str(case_file), detach=True, args=(), engine="spectre")
         cases.append(
@@ -1440,6 +1520,7 @@ def run_sweep(
     succeeded = [c for c in cases if c["state"] == "succeeded"]
     op_arg = ",".join(f"{c['label']}={c['run_id']}" for c in succeeded)
     aggregated = None
+    diagnostics = None
     if succeeded:
         try:
             aggregated = build_scorecard(
@@ -1454,13 +1535,84 @@ def run_sweep(
                 vds_margin=vds_margin,
                 title=f"Sweep Scorecard ({src.name})",
             )
-            # Also attach per-case AC metrics if ac_signal was requested
-            if ac_signal:
-                for c in succeeded:
+            op_by_label = {a.get("label"): a for a in (aggregated.get("op_audits") or [])}
+            for c in succeeded:
+                rdir = jobs.root / c["run_id"]
+                if ac_signal:
                     try:
-                        c["ac"] = extract_ac_metrics(jobs.root / c["run_id"], ac_signal, None, c["run_id"])
+                        c["ac"] = extract_ac_metrics(rdir, ac_signal, None, c["run_id"])
                     except Exception:
                         pass
+                if tran_signal:
+                    try:
+                        c["tran"] = extract_tran_metrics(rdir, tran_signal, None, c["run_id"])
+                    except Exception:
+                        pass
+                op_res = op_by_label.get(c["label"])
+                if op_res:
+                    devs = op_res.get("devices") or []
+                    tightest = min(
+                        (d for d in devs if d.get("headroom_v") is not None),
+                        key=lambda d: d["headroom_v"],
+                        default=(devs[0] if devs else None),
+                    )
+                    c["op"] = {
+                        "mos_count": op_res.get("mos_count"),
+                        "all_sat": op_res.get("all_sat"),
+                        "non_sat_count": op_res.get("non_sat_count"),
+                        "min_headroom_v": op_res.get("min_headroom_v"),
+                        "idd_a": op_res.get("idd_a"),
+                        "tightest_device": tightest.get("inst") if tightest else None,
+                    }
+
+            # Build Spec-Driven DSE Diagnostics across ALL corners/points
+            worst: dict[str, dict] = {}
+
+            def _track_min(metric: str, val: float | None, label: str, extra: dict | None = None):
+                if val is None or not math.isfinite(val):
+                    return
+                if metric not in worst or val < worst[metric]["value"]:
+                    worst[metric] = {"value": round(val, 6), "case": label, **(extra or {})}
+
+            def _track_max(metric: str, val: float | None, label: str, extra: dict | None = None):
+                if val is None or not math.isfinite(val):
+                    return
+                if metric not in worst or val > worst[metric]["value"]:
+                    worst[metric] = {"value": round(val, 6), "case": label, **(extra or {})}
+
+            sat_pass_cases = 0
+            non_sat_cases: list[str] = []
+            for c in succeeded:
+                lbl = c["label"]
+                ac_m = c.get("ac") or {}
+                _track_min("min_av0_db", ac_m.get("av0_db"), lbl)
+                _track_min("min_ugbw_hz", ac_m.get("ugbw_hz"), lbl)
+                _track_min("min_pm_deg", ac_m.get("pm_deg"), lbl)
+                tr_m = c.get("tran") or {}
+                _track_min("min_sr_pos_v_us", tr_m.get("sr_pos_v_us"), lbl)
+                _track_min("min_sr_neg_v_us", tr_m.get("sr_neg_v_us"), lbl)
+                _track_max("max_overshoot_pct", tr_m.get("overshoot_pct"), lbl)
+                _track_max("max_settling_1pct_s", tr_m.get("settling_1pct_s"), lbl)
+                op_m = c.get("op") or {}
+                if op_m:
+                    if op_m.get("all_sat"):
+                        sat_pass_cases += 1
+                    else:
+                        non_sat_cases.append(lbl)
+                    _track_min(
+                        "min_headroom_v",
+                        op_m.get("min_headroom_v"),
+                        lbl,
+                        {"device": op_m.get("tightest_device")},
+                    )
+
+            diagnostics = {
+                "cases_succeeded": len(succeeded),
+                "cases_failed": len(cases) - len(succeeded),
+                "all_sat_cases": sat_pass_cases,
+                "non_sat_cases": non_sat_cases,
+                "worst_case": worst,
+            }
         except Exception:
             aggregated = None
 
@@ -1470,5 +1622,6 @@ def run_sweep(
         "completed": len(succeeded),
         "total": len(cases),
         "cases": cases,
+        "diagnostics": diagnostics,
         "scorecard": aggregated,
     }

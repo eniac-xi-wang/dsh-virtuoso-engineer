@@ -131,4 +131,12 @@ def inspect_oa(bridge, method: str, params: dict, *, work_dir: Path | None = Non
         except HarnessError:
             pass
 
+        if params.get("terminals"):
+            from . import layout_router
+
+            raw_terms = vh_call(bridge, "vhLayoutTerminals", lib, cell, view)
+            term_info = layout_router.extract_terminal_taps(raw_terms)
+            data["layout_terminals"] = term_info["instances"]
+            data["layout_pin_geometry"] = term_info["pins"]
+
     return data
