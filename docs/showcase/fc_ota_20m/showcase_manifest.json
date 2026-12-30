@@ -18,19 +18,29 @@
     "layout_pcell_instances": 23,
     "oa_fingerprint": "1a2ad119961e0939",
     "workspace_project": "fc_ota_20m",
-    "snapshot": "golden_v2",
-    "layout_revision": "v2_tapeout_grade",
+    "snapshot": "golden_v3",
+    "layout_revision": "v3_high_density",
     "layout_features": [
-      "Foundry leftDummyPoly & rightDummyPoly on all 16 matched core PCells",
-      "Three 360-degree closed guard rings (M1_NW around PMOS, outer M1_SUB around NMOS, nested inner M1_SUB isolating ABBA input diff pair)",
-      "Mirror-symmetric floorplan & differential/folding spine (X1/X2, Z1/out, Y1/Y2, vinp/vinm) around X_MID = 27.0 um",
-      "DFM redundant vias (241 VIA1, 262 VIA2, 7,548 CO) + wide dual-layer stacked M2+M3 VDD/GND power buses",
-      "Compact 5-segment serpentine rppolywo bias resistor isolated outside N-well"
+      "Ultra-compact high-density floorplan (49.4 \u00d7 41.3 \u00b5m = 2,040.2 \u00b5m\u00b2, -27.1% die area vs v2; OD density 27.42%, PO density 26.03%)",
+      "Custom L-shaped seamless 360-degree M1_NW guard ring hugging PMOS core + bias bay, nesting 5-segment serpentine RBIAS flush into the L-cutout",
+      "Nested double-chamber 360-degree M1_SUB guard rings enclosing wall-to-wall Row N1/N2 and isolating the ABBA common-centroid LVT input pair",
+      "Foundry leftDummyPoly & rightDummyPoly on all 16 matched core PCells + mirror-symmetric X1/X2 spine, Z1/out trunks, and coplanar GND-shielded vinp/vinm exit",
+      "DFM redundant vias (256 VIA1, 250 VIA2, 6,861 CO) + wide dual-layer stacked M2+M3 VDD/GND power buses"
     ],
     "layout_dimensions_um": {
-      "width": 53.2,
-      "height": 52.6,
-      "area_um2": 2798.3
+      "width": 49.4,
+      "height": 41.3,
+      "area_um2": 2040.2,
+      "aspect_ratio": 1.2,
+      "area_reduction_vs_v2_pct": -27.1,
+      "densities_pct": {
+        "OD": 27.42,
+        "PO": 26.03,
+        "NW": 43.34,
+        "M1": 12.52,
+        "M2": 11.61,
+        "M3": 9.82
+      }
     }
   },
   "nominal_metrics": {
@@ -939,14 +949,14 @@
     "lvs_pin_parity_ok": true,
     "gds_connectivity_audit": {
       "nets_checked": 15,
-      "points_audited": 83,
+      "points_audited": 87,
       "terminal_taps_checked": 68,
       "pins_checked": 5,
-      "guard_ring_points_checked": 10,
+      "guard_ring_and_shield_points_checked": 14,
       "via_counts": {
-        "VIA1": 241,
-        "VIA2": 262,
-        "CO": 7548
+        "VIA1": 256,
+        "VIA2": 250,
+        "CO": 6861
       },
       "unmapped": [],
       "opens": {},
