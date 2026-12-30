@@ -12,6 +12,66 @@ from .oa_edit import values_equivalent
 _CORE_PARAMS = frozenset({"w", "l", "r", "c", "nf", "m", "vdc", "idc", "ac", "mag", "phase", "dc", "val0", "val1"})
 _SKIP_CELLS = frozenset({"noConn", "gnd", "vdd", "vss", "iopin", "ipin", "opin"})
 _EMPTY_STRS = {"", "nil", "none", "null"}
+_TB_SOURCE_MODELS = frozenset(
+    {
+        "vsource",
+        "isource",
+        "vdc",
+        "vac",
+        "vpulse",
+        "vsin",
+        "vpwl",
+        "vexp",
+        "idc",
+        "ipulse",
+        "isin",
+        "ipwl",
+        "port",
+        "iprobe",
+        "balun",
+        "ideal_balun",
+        "vcvs",
+        "vccs",
+        "ccvs",
+        "cccs",
+        "switch",
+        "relay",
+        "xfmr",
+        "mind",
+        "tline",
+        "mtline",
+        "nport",
+    }
+)
+_TB_PASSIVE_MODELS = frozenset({"capacitor", "cap", "c", "resistor", "res", "r", "inductor", "ind", "l"})
+_IMPLICIT_ONE_PARAMS = frozenset({"m", "nf", "fingers", "simm", "mult"})
+_DERIVED_OMITTABLE_PARAMS = frozenset(
+    {
+        "ad",
+        "as",
+        "pd",
+        "ps",
+        "nrd",
+        "nrs",
+        "sa",
+        "sb",
+        "sd",
+        "sca",
+        "scb",
+        "scc",
+        "sc",
+        "ab",
+        "ls",
+        "ld",
+        "geo",
+        "rgeo",
+        "minr",
+        "delvto",
+        "mulu0",
+        "dtemp",
+        "trise",
+    }
+)
 
 
 def _clean_net(name: str | None, fallback: str, *, local_pins: set[str] | None = None) -> str:
@@ -369,10 +429,13 @@ def _parse_spectre_instances(text: str, target_subckt: str | None = None) -> dic
         else:
             top_lines.append(line)
 
+    matched_subckt = False
     if target_subckt and target_subckt in subckts:
         candidate_lines = subckts[target_subckt]
+        matched_subckt = True
     elif len(subckts) == 1 and not top_lines:
         candidate_lines = next(iter(subckts.values()))
+        matched_subckt = True
     else:
         # Check both top-level and matching case-insensitive subckt
         ci_match = (
@@ -380,7 +443,11 @@ def _parse_spectre_instances(text: str, target_subckt: str | None = None) -> dic
             if target_subckt
             else None
         )
-        candidate_lines = ci_match if ci_match is not None else top_lines
+        if ci_match is not None:
+            candidate_lines = ci_match
+            matched_subckt = True
+        else:
+            candidate_lines = top_lines
 
     instances = {}
     for line in candidate_lines:
@@ -415,30 +482,64 @@ def _parse_spectre_instances(text: str, target_subckt: str | None = None) -> dic
         for km in re.finditer(r'([A-Za-z_][\w]*)\s*=\s*("[^"]*"|\S+)', rest):
             params[km.group(1)] = km.group(2).strip('"')
         instances[iname] = {"name": iname, "model": model, "nodes": nodes, "params": params}
-    return instances
+    return instances, matched_subckt
 
 
-def check_against_spectre(exported: dict, spectre_text: str) -> dict:
-    """Verify instance, connectivity, model, and parameter parity between OA and a Spectre file."""
+def check_against_spectre(exported: dict, spectre_text: str, *, strict: bool = False) -> dict:
+    """Verify instance, connectivity, model, and parameter parity between OA and a Spectre file.
+
+    In default (non-strict) mode:
+    - For flat full testbenches (no `subckt <cell>` wrapper), testbench stimuli (`vsource`/`isource`/etc.)
+      and external passive loads/feedback touching only OA pins or external nodes are reported in
+      `testbench_elements` instead of false-flagging `extra_in_spectre`.
+    - Omitted implicit unity defaults (`m=1`, `nf=1`) and PDK callback-derived diffusion/parasitic
+      parameters (`ad`/`as`/`pd`/`ps`/`nrd`/`nrs`/etc.) are tracked separately and only flagged as
+      mismatches if explicitly written in Spectre with a conflicting value.
+    """
     top_cell = exported["cell"]
     oa_insts = {
         item["name"]: item for item in exported["cells"][top_cell]["instances"]
     }
-    sp_insts = _parse_spectre_instances(spectre_text, target_subckt=top_cell)
-
-    oa_names = set(oa_insts)
-    sp_names = set(sp_insts)
-    missing_in_spectre = sorted(oa_names - sp_names)
-    extra_in_spectre = sorted(sp_names - oa_names)
-
-    model_mismatches = []
-    net_mismatches = []
-    param_mismatches = []
-    matched = 0
+    sp_insts, matched_subckt = _parse_spectre_instances(spectre_text, target_subckt=top_cell)
 
     def norm_node(n: str) -> str:
         low = n.strip().lower()
         return "0" if low in ("0", "gnd", "gnd!") else n.strip()
+
+    oa_names = set(oa_insts)
+    sp_names = set(sp_insts)
+    missing_in_spectre = sorted(oa_names - sp_names)
+    raw_extra = sorted(sp_names - oa_names)
+
+    oa_pin_nets = {norm_node(p) for p in (exported.get("pins") or [])} | {"0"}
+    oa_all_nets = {norm_node(n) for inst in oa_insts.values() for n in inst["nodes"]}
+    oa_internal_nets = oa_all_nets - oa_pin_nets
+
+    extra_in_spectre = []
+    testbench_elements = []
+    for name in raw_extra:
+        sp = sp_insts[name]
+        m_low = sp["model"].lower()
+        sp_nodes = {norm_node(n) for n in sp["nodes"]}
+        is_tb = (
+            (not strict)
+            and (not matched_subckt)
+            and (
+                m_low in _TB_SOURCE_MODELS
+                or (m_low in _TB_PASSIVE_MODELS and not (sp_nodes & oa_internal_nets))
+            )
+        )
+        if is_tb:
+            testbench_elements.append({"inst": name, "model": sp["model"], "nodes": sp["nodes"]})
+        else:
+            extra_in_spectre.append(name)
+
+    model_mismatches = []
+    net_mismatches = []
+    param_mismatches = []
+    default_params_omitted_count = 0
+    derived_params_omitted_count = 0
+    matched = 0
 
     for name in sorted(oa_names & sp_names):
         oa = oa_insts[name]
@@ -449,13 +550,19 @@ def check_against_spectre(exported: dict, spectre_text: str) -> dict:
         sp_nodes = [norm_node(n) for n in sp["nodes"]]
         if oa_nodes != sp_nodes:
             net_mismatches.append({"inst": name, "oa": oa_nodes, "spectre": sp_nodes})
+        sp_ci = {k.lower(): v for k, v in sp["params"].items()}
         for pkey, oa_val in sorted(oa["params"].items()):
             sp_val = sp["params"].get(pkey)
             if sp_val is None:
-                # Check case-insensitive param match in Spectre
-                sp_ci = {k.lower(): v for k, v in sp["params"].items()}
                 sp_val = sp_ci.get(pkey.lower())
             if sp_val is None:
+                pl = pkey.lower()
+                if not strict and pl in _IMPLICIT_ONE_PARAMS and values_equivalent(oa_val, "1"):
+                    default_params_omitted_count += 1
+                    continue
+                if not strict and pl in _DERIVED_OMITTABLE_PARAMS:
+                    derived_params_omitted_count += 1
+                    continue
                 param_mismatches.append(
                     {"inst": name, "param": pkey, "oa": oa_val, "spectre": None}
                 )
@@ -474,15 +581,20 @@ def check_against_spectre(exported: dict, spectre_text: str) -> dict:
     )
     return {
         "consistent": consistent,
+        "strict": strict,
+        "matched_subckt": matched_subckt,
         "oa_hash": exported["oa_hash"],
         "oa_instances": len(oa_insts),
         "spectre_instances": len(sp_insts),
         "matched_instances": matched,
         "missing_in_spectre": missing_in_spectre,
         "extra_in_spectre": extra_in_spectre,
+        "testbench_elements": testbench_elements,
         "model_mismatches": model_mismatches,
         "net_mismatches": net_mismatches,
         "param_mismatches": param_mismatches,
+        "default_params_omitted_count": default_params_omitted_count,
+        "derived_params_omitted_count": derived_params_omitted_count,
     }
 
 
@@ -575,6 +687,7 @@ def export_netlist(
     netlist_format: str = "spectre",
     out_path: Path | None = None,
     check_against: Path | None = None,
+    strict: bool = False,
 ) -> dict:
     raw = call(bridge, "vhExportNetlistData", lib, cell, view)
     fmt = (netlist_format or "spectre").lower()
@@ -593,6 +706,8 @@ def export_netlist(
         if not check_against.is_file():
             raise HarnessError("E_SIM", f"Spectre file not found for consistency check: {check_against}")
         result["consistency"] = check_against_spectre(
-            result, check_against.read_text(encoding="utf-8", errors="replace")
+            result,
+            check_against.read_text(encoding="utf-8", errors="replace"),
+            strict=bool(strict),
         )
     return result

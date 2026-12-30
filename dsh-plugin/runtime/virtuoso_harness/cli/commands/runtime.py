@@ -263,6 +263,11 @@ def register(commands, options):
         metavar="FILE",
         help="Audit OA schematic instance/net/parameter parity against an existing Spectre netlist",
     )
+    netlist.add_argument(
+        "--strict",
+        action="store_true",
+        help="With --check-against, require 1:1 file parity without ignoring testbench stimuli/loads or omitted derived OA params",
+    )
     pdk = command(
         inspect,
         "pdk",

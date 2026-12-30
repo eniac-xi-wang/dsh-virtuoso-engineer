@@ -164,60 +164,270 @@ def extract_ac_metrics(run_dir: Path, signal: str, analysis: str | None = None, 
     }
 
 
+def _median_val(vals: list[float]) -> float:
+    sv = sorted(vals)
+    n = len(sv)
+    if n == 0:
+        return 0.0
+    mid = n // 2
+    return sv[mid] if (n % 2 == 1) else 0.5 * (sv[mid - 1] + sv[mid])
+
+
+def _interp_crossing_in_range(
+    x: list[float],
+    y: list[float],
+    i_start: int,
+    i_end: int,
+    level: float,
+    direction: str,
+    *,
+    pick: str = "first",
+) -> tuple[float, int] | None:
+    """Linearly interpolate a rising or falling crossing of `level` within [i_start, i_end]."""
+    lo = max(0, i_start)
+    hi = min(len(x) - 2, i_end - 1)
+    if hi < lo:
+        return None
+    indices = range(lo, hi + 1) if pick == "first" else range(hi, lo - 1, -1)
+    for i in indices:
+        y0, y1 = y[i], y[i + 1]
+        if direction == "rising":
+            crossed = y0 <= level <= y1 and y1 > y0
+        else:
+            crossed = y0 >= level >= y1 and y1 < y0
+        if crossed:
+            frac = (level - y0) / (y1 - y0)
+            return x[i] + frac * (x[i + 1] - x[i]), i
+    return None
+
+
 def extract_tran_metrics(
     run_dir: Path, signal: str, analysis: str | None = None, run_id: str = "ID"
 ) -> dict:
-    """Extract slew rate (+ / -), swing, overshoot, and 1% settling time from a transient run."""
+    """Extract edge-segmented 10-90% slew rate (+ / -), overshoot, and 1% settling time.
+
+    Handles both single-edge step responses and multi-cycle periodic pulses with arbitrary
+    non-zero baselines by segmenting rising/falling transitions via hysteresis.
+    """
     file_name, axis, x, data = psf_query._read(run_dir, analysis, [signal], True, run_id)
     if axis != "time":
         raise ValueError(f"Expected time sweep for transient metrics, got axis {axis!r}")
     y = [float(abs(v) if isinstance(v, complex) else v) for v in data[signal]]
-    if len(x) < 2:
+    n = len(x)
+    if n < 2:
         raise ValueError("Transient waveform has fewer than 2 samples")
 
     v_min = min(y)
     v_max = max(y)
     v_pp = v_max - v_min
-    v_start = y[0]
-    v_final = y[-1]
-    step = v_final - v_start
 
-    sr_pos = 0.0
-    sr_neg = 0.0
-    for i in range(len(x) - 1):
+    # Peak instantaneous dv/dt across the entire waveform (kept as diagnostic reference)
+    sr_peak_pos = 0.0
+    sr_peak_neg = 0.0
+    for i in range(n - 1):
         dt = x[i + 1] - x[i]
         if dt <= 0:
             continue
-        slope = (y[i + 1] - y[i]) / dt  # V/s
-        if slope > sr_pos:
-            sr_pos = slope
-        if slope < sr_neg:
-            sr_neg = slope
+        slope = (y[i + 1] - y[i]) / dt
+        if slope > sr_peak_pos:
+            sr_peak_pos = slope
+        if slope < sr_peak_neg:
+            sr_peak_neg = slope
 
-    overshoot_pct = None
-    settling_1pct_s = None
-    if abs(step) > 1e-6:
-        if step > 0:
-            overshoot_pct = max(0.0, (v_max - v_final) / abs(step) * 100.0)
+    if v_pp <= 1e-6:
+        return {
+            "run_id": run_id,
+            "analysis": file_name,
+            "signal": signal,
+            "v_min_v": round(v_min, 6),
+            "v_max_v": round(v_max, 6),
+            "v_pp_v": round(v_pp, 6),
+            "edge_count": 0,
+            "rising_edges": 0,
+            "falling_edges": 0,
+            "sr_pos_v_us": 0.0,
+            "sr_neg_v_us": 0.0,
+            "sr_peak_pos_v_us": round(sr_peak_pos * 1e-6, 3),
+            "sr_peak_neg_v_us": round(abs(sr_peak_neg) * 1e-6, 3),
+            "overshoot_pct": None,
+            "settling_1pct_s": None,
+            "settling_rise_1pct_s": None,
+            "settling_fall_1pct_s": None,
+            "edges": [],
+        }
+
+    # 1. Hysteresis edge detection (30% / 70% of swing) prevents ringing from creating false edges
+    lo_th = v_min + 0.30 * v_pp
+    hi_th = v_min + 0.70 * v_pp
+    mid_th = v_min + 0.50 * v_pp
+
+    state: str | None = None
+    last_lo_idx = 0
+    last_hi_idx = 0
+    raw_edges: list[tuple[str, int, float]] = []
+
+    for i, yi in enumerate(y):
+        if yi <= lo_th:
+            if state == "high":
+                cross = _interp_crossing_in_range(x, y, last_hi_idx, i, mid_th, "falling", pick="first")
+                mid_t, mid_i = cross if cross is not None else (x[i], i)
+                raw_edges.append(("falling", mid_i, mid_t))
+            state = "low"
+            last_lo_idx = i
+        elif yi >= hi_th:
+            if state == "low":
+                cross = _interp_crossing_in_range(x, y, last_lo_idx, i, mid_th, "rising", pick="first")
+                mid_t, mid_i = cross if cross is not None else (x[i], i)
+                raw_edges.append(("rising", mid_i, mid_t))
+            state = "high"
+            last_hi_idx = i
+
+    # Fallback for slow single ramps that never crossed both 30% and 70% hysteresis thresholds
+    if not raw_edges and abs(y[-1] - y[0]) > 0.20 * v_pp:
+        direction = "rising" if y[-1] > y[0] else "falling"
+        mid_l = 0.5 * (y[0] + y[-1])
+        cross = _interp_crossing_in_range(x, y, 0, n - 1, mid_l, direction, pick="first")
+        mid_t, mid_i = cross if cross is not None else (0.5 * (x[0] + x[-1]), n // 2)
+        raw_edges.append((direction, mid_i, mid_t))
+
+    # 2. Measure each edge cleanly inside its isolated half-period window
+    measured_edges: list[dict] = []
+    prev_end_idx = 0
+    prev_v1: float | None = None
+
+    for k, (direction, mid_i, mid_t) in enumerate(raw_edges):
+        # Pre-edge plateau v0
+        if k == 0:
+            pre_vals = [y[i] for i in range(0, mid_i + 1) if abs(y[i] - y[0]) <= 0.05 * v_pp]
+            if not pre_vals:
+                t_pre_end = x[0] + 0.25 * max(0.0, mid_t - x[0])
+                pre_vals = [y[i] for i in range(0, mid_i + 1) if x[i] <= t_pre_end]
+            v0 = _median_val(pre_vals) if pre_vals else y[0]
+            i_win_start = 0
         else:
-            overshoot_pct = max(0.0, (v_final - v_min) / abs(step) * 100.0)
+            v0 = prev_v1 if prev_v1 is not None else y[prev_end_idx]
+            i_win_start = prev_end_idx
+
+        # Post-edge plateau v1 and isolated window end i_win_end (strictly before edge k+1 begins)
+        if k == len(raw_edges) - 1:
+            t_q0 = mid_t + 0.70 * max(0.0, x[-1] - mid_t)
+            post_vals = [y[i] for i in range(mid_i, n) if x[i] >= t_q0]
+            v1 = _median_val(post_vals) if post_vals else y[-1]
+            i_win_end = n - 1
+        else:
+            next_mid_i, next_mid_t = raw_edges[k + 1][1], raw_edges[k + 1][2]
+            dt_next = max(0.0, next_mid_t - mid_t)
+            t_q0 = mid_t + 0.55 * dt_next
+            t_q1 = mid_t + 0.85 * dt_next
+            post_vals = [y[i] for i in range(mid_i, next_mid_i + 1) if t_q0 <= x[i] <= t_q1]
+            if not post_vals:
+                post_vals = [y[i] for i in range(mid_i, next_mid_i + 1) if x[i] >= mid_t + 0.45 * dt_next]
+            v1 = _median_val(post_vals) if post_vals else y[(mid_i + next_mid_i) // 2]
+
+            # Walk backward from next_mid_i to locate where edge k+1 departs v1
+            band = max(0.015 * abs(v1 - v0), 1e-5)
+            cap_t = mid_t + 0.92 * dt_next
+            i_win_end = next_mid_i
+            found_plateau = False
+            for j in range(next_mid_i, mid_i, -1):
+                if x[j] <= cap_t and abs(y[j] - v1) <= band:
+                    i_win_end = j
+                    found_plateau = True
+                    break
+            if not found_plateau:
+                # Fallback to 85% of the half-period
+                i_win_end = max(mid_i + 1, next_mid_i - 1)
+                for j in range(next_mid_i, mid_i, -1):
+                    if x[j] <= t_q1:
+                        i_win_end = j
+                        break
+
+        prev_end_idx = i_win_end
+        prev_v1 = v1
+
+        step = v1 - v0
+        if abs(step) <= 1e-6:
+            continue
+        dir_eff = "rising" if step > 0 else "falling"
+
+        # 10% - 90% Slew Rate (standard analog definition)
+        y10 = v0 + 0.10 * step
+        y90 = v0 + 0.90 * step
+        c10 = _interp_crossing_in_range(x, y, i_win_start, mid_i + 1, y10, dir_eff, pick="last")
+        c90 = _interp_crossing_in_range(x, y, mid_i, i_win_end, y90, dir_eff, pick="first")
+        if c10 is None:
+            c10 = _interp_crossing_in_range(x, y, i_win_start, i_win_end, y10, dir_eff, pick="first")
+        if c90 is None:
+            c90 = _interp_crossing_in_range(x, y, i_win_start, i_win_end, y90, dir_eff, pick="first")
+
+        sr_10_90 = None
+        t_10_90 = None
+        t10 = c10[0] if c10 else mid_t
+        i10 = c10[1] if c10 else mid_i
+        if c10 and c90 and c90[0] > c10[0]:
+            t_10_90 = c90[0] - c10[0]
+            sr_10_90 = (0.80 * abs(step) / t_10_90) * 1e-6
+
+        # Overshoot strictly within this edge's post-transition window [mid_i .. i_win_end]
+        win_slice = y[mid_i : i_win_end + 1]
+        if step > 0:
+            ov_pct = max(0.0, (max(win_slice) - v1) / abs(step) * 100.0)
+        else:
+            ov_pct = max(0.0, (v1 - min(win_slice)) / abs(step) * 100.0)
+
+        # 1% Settling Time from edge start (1% departure from v0) to final entry into v1 +/- 1%
+        c_start = _interp_crossing_in_range(x, y, i_win_start, i10 + 1, v0 + 0.01 * step, dir_eff, pick="last")
+        if c_start is not None:
+            t_edge_start = c_start[0]
+        elif t_10_90 is not None:
+            t_edge_start = max(x[i_win_start], t10 - 0.125 * t_10_90)
+        else:
+            t_edge_start = x[i_win_start]
+
         tol = 0.01 * abs(step)
-        # Find the time where waveform first moves 5% of step (step start)
-        t_step = x[0]
-        for ti, yi in zip(x, y):
-            if abs(yi - v_start) >= 0.05 * abs(step):
-                t_step = ti
-                break
-        # Scan backward to find last sample outside 1% band around v_final
         last_out = None
-        for idx in range(len(x) - 1, -1, -1):
-            if abs(y[idx] - v_final) > tol:
+        for idx in range(i_win_end, mid_i - 1, -1):
+            if abs(y[idx] - v1) > tol:
                 last_out = idx
                 break
         if last_out is None:
-            settling_1pct_s = 0.0
-        elif last_out + 1 < len(x):
-            settling_1pct_s = max(0.0, x[last_out + 1] - t_step)
+            t_settle = mid_t
+        elif last_out + 1 <= i_win_end:
+            # Interpolate exact crossing into the v1 +/- tol band
+            y_out, y_in = y[last_out], y[last_out + 1]
+            bnd = v1 + tol if y_out > v1 else v1 - tol
+            if y_out != y_in and ((y_out >= bnd >= y_in) or (y_out <= bnd <= y_in)):
+                frac = (bnd - y_out) / (y_in - y_out)
+                t_settle = x[last_out] + frac * (x[last_out + 1] - x[last_out])
+            else:
+                t_settle = x[last_out + 1]
+        else:
+            t_settle = x[i_win_end]
+
+        settle_s = max(0.0, t_settle - t_edge_start)
+        measured_edges.append(
+            {
+                "index": len(measured_edges),
+                "direction": dir_eff,
+                "v0_v": round(v0, 6),
+                "v1_v": round(v1, 6),
+                "step_v": round(step, 6),
+                "t_start_s": t_edge_start,
+                "t_10_90_s": t_10_90,
+                "sr_10_90_v_us": round(sr_10_90, 3) if sr_10_90 is not None else None,
+                "overshoot_pct": round(ov_pct, 2),
+                "settling_1pct_s": settle_s,
+            }
+        )
+
+    rising = [e for e in measured_edges if e["direction"] == "rising"]
+    falling = [e for e in measured_edges if e["direction"] == "falling"]
+    r_srs = [e["sr_10_90_v_us"] for e in rising if e["sr_10_90_v_us"] is not None]
+    f_srs = [e["sr_10_90_v_us"] for e in falling if e["sr_10_90_v_us"] is not None]
+    r_settles = [e["settling_1pct_s"] for e in rising if e["settling_1pct_s"] is not None]
+    f_settles = [e["settling_1pct_s"] for e in falling if e["settling_1pct_s"] is not None]
+    all_ovs = [e["overshoot_pct"] for e in measured_edges if e["overshoot_pct"] is not None]
+    all_settles = [e["settling_1pct_s"] for e in measured_edges if e["settling_1pct_s"] is not None]
 
     return {
         "run_id": run_id,
@@ -226,10 +436,18 @@ def extract_tran_metrics(
         "v_min_v": round(v_min, 6),
         "v_max_v": round(v_max, 6),
         "v_pp_v": round(v_pp, 6),
-        "sr_pos_v_us": round(sr_pos * 1e-6, 3),
-        "sr_neg_v_us": round(abs(sr_neg) * 1e-6, 3),
-        "overshoot_pct": round(overshoot_pct, 2) if overshoot_pct is not None else None,
-        "settling_1pct_s": settling_1pct_s,
+        "edge_count": len(measured_edges),
+        "rising_edges": len(rising),
+        "falling_edges": len(falling),
+        "sr_pos_v_us": round(_median_val(r_srs), 3) if r_srs else round(sr_peak_pos * 1e-6, 3),
+        "sr_neg_v_us": round(_median_val(f_srs), 3) if f_srs else round(abs(sr_peak_neg) * 1e-6, 3),
+        "sr_peak_pos_v_us": round(sr_peak_pos * 1e-6, 3),
+        "sr_peak_neg_v_us": round(abs(sr_peak_neg) * 1e-6, 3),
+        "overshoot_pct": round(max(all_ovs), 2) if all_ovs else None,
+        "settling_1pct_s": max(all_settles) if all_settles else None,
+        "settling_rise_1pct_s": max(r_settles) if r_settles else None,
+        "settling_fall_1pct_s": max(f_settles) if f_settles else None,
+        "edges": measured_edges[:12],
     }
 
 
@@ -247,6 +465,8 @@ _METRIC_UNITS = {
     "sr_neg_v_us": "V/us",
     "overshoot_pct": "%",
     "settling_1pct_s": "s",
+    "settling_rise_1pct_s": "s",
+    "settling_fall_1pct_s": "s",
     "v_pp_v": "V",
     "all_sat": "",
 }
@@ -374,7 +594,18 @@ def build_review_card(
     if not card_specs:
         # Auto-populate key summary metrics when no explicit --spec was supplied
         m = scorecard.get("metrics") or {}
-        for key in ("av0_db", "ugbw_hz", "pm_deg", "gm_db", "idd_a", "min_headroom_v", "sr_pos_v_us"):
+        for key in (
+            "av0_db",
+            "ugbw_hz",
+            "pm_deg",
+            "gm_db",
+            "idd_a",
+            "min_headroom_v",
+            "sr_pos_v_us",
+            "sr_neg_v_us",
+            "overshoot_pct",
+            "settling_1pct_s",
+        ):
             if m.get(key) is not None:
                 unit = _METRIC_UNITS.get(key, "")
                 st = "info"
@@ -815,7 +1046,17 @@ def build_scorecard(
             if ac_metrics.get(k) is not None:
                 metrics[k] = ac_metrics[k]
     if tran_metrics:
-        for k in ("v_min_v", "v_max_v", "v_pp_v", "sr_pos_v_us", "sr_neg_v_us", "overshoot_pct", "settling_1pct_s"):
+        for k in (
+            "v_min_v",
+            "v_max_v",
+            "v_pp_v",
+            "sr_pos_v_us",
+            "sr_neg_v_us",
+            "overshoot_pct",
+            "settling_1pct_s",
+            "settling_rise_1pct_s",
+            "settling_fall_1pct_s",
+        ):
             if tran_metrics.get(k) is not None:
                 metrics[k] = tran_metrics[k]
     if op_audits:

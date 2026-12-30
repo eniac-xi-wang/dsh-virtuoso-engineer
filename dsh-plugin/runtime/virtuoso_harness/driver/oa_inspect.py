@@ -54,6 +54,7 @@ def inspect_oa(bridge, method: str, params: dict, *, work_dir: Path | None = Non
             netlist_format=str(params.get("format") or "spectre"),
             out_path=out_path,
             check_against=chk_path,
+            strict=bool(params.get("strict", False)),
         )
     if method == "inspect.cdf":
         inst = params.get("inst")
