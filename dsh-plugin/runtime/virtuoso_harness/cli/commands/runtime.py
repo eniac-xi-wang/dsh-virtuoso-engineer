@@ -13,6 +13,16 @@ def _script(path):
         raise argparse.ArgumentTypeError(str(exc)) from exc
 
 
+def _patch_arg(value):
+    if isinstance(value, str) and value.startswith("@") and len(value) > 1:
+        local = Path(value[1:]).expanduser()
+        if local.is_file():
+            return _script(local)
+        # Allow daemon-side @path resolution for remote profiles
+        return value
+    return value
+
+
 def _call(args):
     params = vars(args).copy()
     for key in ("run", "human", "profile", "method"):
@@ -214,8 +224,9 @@ def register(commands, options):
     change.add_argument("params", nargs="+", metavar="PARAM=VAL")
     command(edit, "patch", "edit.patch").add_argument(
         "patch",
-        metavar="PATCH_JSON",
-        help='JSON object or array of parameter edits or structural schematic/layout {"ops":[...]}',
+        type=_patch_arg,
+        metavar="PATCH_JSON|@FILE",
+        help='JSON object/array or @file.json of parameter edits or structural schematic/layout {"ops":[...]}',
     )
 
     inspect = group("inspect", "Read OA libraries, connectivity, geometry, layout layers and CDF")
@@ -279,7 +290,7 @@ def register(commands, options):
     pdk.add_argument("--limit", type=int, default=40, help="Max matched cells to return (default 40)")
 
     sim = group("sim", "Queue simulations or DRC/LVS/PEX verification jobs and query results")
-    run = command(sim, "run", "sim.run", help="Submit asynchronously and return a run ID")
+    run = command(sim, "run", "sim.run", help="Submit simulation asynchronously (or synchronously with --wait)")
     run.add_argument("input", metavar="INPUT_FILE")
     run.add_argument(
         "--engine",
@@ -287,7 +298,9 @@ def register(commands, options):
         default="auto",
         help="Execution engine (auto infers from extension)",
     )
-    run.add_argument("--detach", action="store_true", help="Optional, always asynchronous")
+    run.add_argument("--wait", action="store_true", help="Wait for job completion and return final status")
+    run.add_argument("--timeout", type=float, default=180.0, metavar="SEC", help="Wait timeout in seconds (default 180)")
+    run.add_argument("--detach", action="store_true", help="Optional, asynchronous by default")
     run.add_argument("--args", nargs=argparse.REMAINDER, default=[], help="Remaining engine flags")
     status = command(sim, "status", "sim.status", help="Read job state and failure diagnostics")
     status.add_argument("run_id")
@@ -440,7 +453,7 @@ def register(commands, options):
         help="DC scalar node or differential expression (e.g. out or outp-outn for offset Vos)",
     )
     mc.add_argument("--no-op", dest="audit_op", action="store_false", default=True, help="Skip per-sample MOSFET OP audit")
-    mc.add_argument("--spec", help='JSON spec limits or @path.json for Yield % and Cpk calculation')
+    mc.add_argument("--spec", help='JSON spec limits or @path.json for Yield %% and Cpk calculation')
     mc.add_argument("--vds-margin", dest="vds_margin", type=float, default=0.04)
     mc.add_argument("--no-wait", dest="wait", action="store_false", default=True)
     mc.add_argument("--timeout", type=float, default=300.0, metavar="SEC")

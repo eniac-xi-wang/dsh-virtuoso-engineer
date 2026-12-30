@@ -63,14 +63,38 @@ def parse_cds_lib(cds_lib_path: Path, *, _seen: set[Path] | None = None) -> dict
     return libs
 
 
-def _scan_model_sections(path: Path, max_lines: int = 400) -> list[str]:
+_PRIORITY_SECTIONS = (
+    "tt",
+    "ff",
+    "ss",
+    "sf",
+    "fs",
+    "mc",
+    "stat",
+    "stat_mis",
+    "tt_rf",
+    "tt_na",
+    "tt_lvt",
+    "tt_hvt",
+    "ff_lvt",
+    "ss_lvt",
+    "ff_hvt",
+    "ss_hvt",
+)
+
+
+def _scan_model_sections(path: Path, max_lines: int = 500_000, max_bytes: int = 64 * 1024 * 1024) -> list[str]:
     sections: list[str] = []
     seen: set[str] = set()
     try:
+        if path.stat().st_size > max_bytes:
+            return sections
         with path.open(encoding="utf-8", errors="replace") as fh:
             for idx, line in enumerate(fh):
                 if idx >= max_lines:
                     break
+                if "section" not in line.lower():
+                    continue
                 m = _SECTION_RE.match(line)
                 if m:
                     sec = m.group(1)
@@ -79,6 +103,10 @@ def _scan_model_sections(path: Path, max_lines: int = 400) -> list[str]:
                         sections.append(sec)
     except OSError:
         pass
+    if len(sections) > 64:
+        prio = {name: i for i, name in enumerate(_PRIORITY_SECTIONS)}
+        sections.sort(key=lambda s: (0, prio[s.lower()]) if s.lower() in prio else (1, s.lower()))
+        sections = sections[:64]
     return sections
 
 
@@ -162,15 +190,24 @@ def _discover_pdk_assets(lib_path: Path) -> dict:
                     seen_decks.add(fkey)
                     decks["pex"].append(str(f))
 
-    # Prioritize corner wrapper files (`cor_*.scs`) first, and shallow top-level rule decks first
-    models.sort(key=lambda m: (0 if m["name"].lower().startswith("cor") else (1 if m["sections"] else 2), m["name"]))
+    # Prioritize master model files containing standard corners (tt/ff/ss/mc) first, then corner wrappers
+    def _model_rank(m: dict) -> tuple[int, int, str]:
+        secs_low = {s.lower() for s in (m.get("sections") or [])}
+        has_core = bool(secs_low & {"tt", "mc", "tt_mc", "typical", "nom"})
+        if has_core:
+            return (0, -len(secs_low), m["name"])
+        if m["name"].lower().startswith("cor"):
+            return (1, 0, m["name"])
+        return (2 if secs_low else 3, -len(secs_low), m["name"])
+
+    models.sort(key=_model_rank)
     for key in decks:
         decks[key].sort(key=lambda p: (len(Path(p).parts), p))
         decks[key] = decks[key][:10]
     return {
         "layermaps": layermaps[:4],
         "display_drf": display_drf,
-        "models": models[:25],
+        "models": models[:40],
         "decks": decks,
     }
 

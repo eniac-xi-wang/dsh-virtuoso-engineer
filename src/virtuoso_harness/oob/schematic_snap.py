@@ -7,6 +7,7 @@ directional net-flag labels that never get buried under inflated CDF bounding bo
 """
 
 import math
+import re
 from collections import Counter
 from io import BytesIO
 from pathlib import Path
@@ -265,6 +266,47 @@ def _extract_bounds(raw_bbox, insts, wires, pins):
     pad_x = max(dx * 0.08, 0.85)
     pad_y = max(dy * 0.09, 0.85)
     return x0 - pad_x, y0 - pad_y, x1 + pad_x, y1 + pad_y
+
+
+def _trim_num_str(val: str) -> str:
+    s = str(val).strip()
+    m = re.fullmatch(r"([+-]?\d+)\.(\d*?)0+([A-Za-zµΩ%]*)", s)
+    if m:
+        whole, frac, unit = m.group(1), m.group(2), m.group(3)
+        return f"{whole}.{frac}{unit}" if frac else f"{whole}{unit}"
+    return s
+
+
+def _format_inst_params(kind: str, params: list) -> str:
+    if not params:
+        return ""
+    pm = {str(k).lower(): _trim_num_str(v) for k, v in params if v not in (None, "")}
+    parts: list[str] = []
+    if kind in ("nmos", "pmos"):
+        w_tot = pm.get("wf") or pm.get("w")
+        l_val = pm.get("l")
+        nf_val = pm.get("fingers") or pm.get("nf")
+        m_val = pm.get("m") or pm.get("simm")
+        if w_tot:
+            parts.append(f"W={w_tot}")
+        if l_val:
+            parts.append(f"L={l_val}")
+        if nf_val and nf_val not in ("1", "1.0"):
+            parts.append(f"nf={nf_val}")
+        if m_val and m_val not in ("1", "1.0"):
+            parts.append(f"m={m_val}")
+    elif kind == "res":
+        for key, lbl in (("r", "R"), ("w", "w"), ("l", "l"), ("m", "m")):
+            if key in pm and not (key == "m" and pm[key] in ("1", "1.0")):
+                parts.append(f"{lbl}={pm[key]}")
+    elif kind == "cap":
+        for key, lbl in (("c", "C"), ("w", "w"), ("l", "l"), ("m", "m")):
+            if key in pm and not (key == "m" and pm[key] in ("1", "1.0")):
+                parts.append(f"{lbl}={pm[key]}")
+    if not parts:
+        parts = [f"{k}={_trim_num_str(v)}" for k, v in params[:3] if v not in (None, "")]
+    p_str = " ".join(parts)
+    return p_str if len(p_str) <= 28 else p_str[:26] + ".."
 
 
 def render(
@@ -546,25 +588,23 @@ def render(
         )
 
         if show_params and params:
-            kv = [f"{k}={v}" for k, v in params[:2]]
-            p_str = " ".join(kv)
-            if len(p_str) > 22:
-                p_str = p_str[:20] + ".."
-            param_y = gy1 + (21 * scale if (show_labels and is_stub_connected and kind in ("nmos", "pmos", "res", "cap")) else 10 * scale)
-            _place_badge(
-                cd,
-                p_str,
-                mx,
-                param_y,
-                font(7.5, mono=True),
-                fg=pal["param_fg"],
-                bg=pal["label_bg"],
-                border=pal["label_border"],
-                placed=placed_labels,
-                max_w=pw * scale,
-                max_h=ph * scale,
-                scale=scale,
-            )
+            p_str = _format_inst_params(kind, params)
+            if p_str:
+                param_y = gy1 + (21 * scale if (show_labels and is_stub_connected and kind in ("nmos", "pmos", "res", "cap")) else 10 * scale)
+                _place_badge(
+                    cd,
+                    p_str,
+                    mx,
+                    param_y,
+                    font(7.5, mono=True),
+                    fg=pal["param_fg"],
+                    bg=pal["label_bg"],
+                    border=pal["label_border"],
+                    placed=placed_labels,
+                    max_w=pw * scale,
+                    max_h=ph * scale,
+                    scale=scale,
+                )
 
     # 3. Draw schematic I/O pins
     for pname, _pdir, _pnet, pcenter, _pbox in pins:

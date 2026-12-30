@@ -704,11 +704,78 @@ def _parse_run_spec(token: str) -> tuple[str, str, str | None]:
     text = token.strip()
     label = ""
     if "=" in text:
-        label, _, text = text.partition("=")
+        label, _, text = text.rpartition("=")
     run_id, _, analysis = text.partition(":")
     run_id = run_id.strip()
     label = label.strip() or run_id[:8]
     return label, run_id, (analysis.strip() or None)
+
+
+_LOCAL_INCLUDE_RE = re.compile(
+    r'^(?P<indent>[ \t]*)(?P<kw>include|\.inc|\.include)(?P<sp>[ \t]+)'
+    r'(?:(?P<q>["\'])(?P<qpath>[^"\']+)(?P=q)|(?P<upath>\S+))(?P<tail>.*)$',
+    re.IGNORECASE | re.MULTILINE,
+)
+
+
+def stage_local_includes(
+    text: str,
+    src_dir: Path,
+    dst_dir: Path,
+    *,
+    max_bytes: int = 2 * 1024 * 1024,
+    _seen: dict[Path, Path] | None = None,
+) -> str:
+    """Copy local non-section include files into dst_dir and rewrite include paths for sandboxed Spectre."""
+    seen: dict[Path, Path] = _seen if _seen is not None else {}
+    dst_resolved = dst_dir.resolve()
+    used_names = {p.name for p in dst_dir.iterdir()} if dst_dir.is_dir() else set()
+
+    def _stage_file(resolved: Path) -> Path:
+        if resolved in seen:
+            return seen[resolved]
+        name = resolved.name
+        if name in used_names:
+            digest = secrets.token_hex(3)
+            name = f"{resolved.stem}_{digest}{resolved.suffix}"
+        used_names.add(name)
+        target = dst_dir / name
+        seen[resolved] = target
+        raw_child = resolved.read_text(encoding="utf-8", errors="replace")
+        rewritten_child = stage_local_includes(
+            raw_child,
+            resolved.parent,
+            dst_dir,
+            max_bytes=max_bytes,
+            _seen=seen,
+        )
+        target.write_text(rewritten_child, encoding="utf-8")
+        return target
+
+    def _repl(match: re.Match) -> str:
+        raw_path = match.group("qpath") or match.group("upath") or ""
+        tail = match.group("tail") or ""
+        # Keep foundry PDK library includes with section=... untouched (mounted globally)
+        if re.search(r"\bsection\s*=", tail, re.IGNORECASE):
+            return match.group(0)
+        cand = Path(raw_path).expanduser()
+        if not cand.is_absolute():
+            cand = src_dir / cand
+        try:
+            resolved = cand.resolve()
+            if not resolved.is_file():
+                return match.group(0)
+            if resolved.parent == dst_resolved:
+                return match.group(0)
+            if resolved.stat().st_size > max_bytes:
+                return match.group(0)
+            staged = _stage_file(resolved)
+        except OSError:
+            return match.group(0)
+        quote = match.group("q") or '"'
+        return f'{match.group("indent")}{match.group("kw")}{match.group("sp")}{quote}{staged}{quote}{tail}'
+
+    return _LOCAL_INCLUDE_RE.sub(_repl, text)
 
 
 def _is_spice_netlist(path: Path) -> bool:
@@ -1318,6 +1385,7 @@ def run_sweep(
     sweep_id = secrets.token_hex(4)
     sweep_dir = state_dir / "sweeps" / f"sweep_{sweep_id}"
     sweep_dir.mkdir(parents=True, exist_ok=True)
+    staged_base_text = stage_local_includes(base_text, src.parent, sweep_dir)
 
     cases = []
     for idx, combo in enumerate(combos):
@@ -1337,7 +1405,7 @@ def run_sweep(
         label = "_".join(label_parts)
         safe_name = re.sub(r"[^A-Za-z0-9_.-]+", "_", label)
         case_file = sweep_dir / f"case_{idx:02d}_{safe_name}.scs"
-        case_text = generate_sweep_netlist(base_text, params=p_map, corner=corner, temp=temp)
+        case_text = generate_sweep_netlist(staged_base_text, params=p_map, corner=corner, temp=temp)
         case_file.write_text(case_text, encoding="utf-8")
         submitted = jobs.submit(str(case_file), detach=True, args=(), engine="spectre")
         cases.append(

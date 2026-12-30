@@ -10,7 +10,7 @@ import sys
 import threading
 from contextlib import contextmanager
 from pathlib import Path
-from time import sleep, time
+from time import monotonic, sleep, time
 
 from ..oob import psf_eval, sim_runner
 from ..output import json_line
@@ -171,7 +171,7 @@ class JobQueue:
     def dispatch(self, method, params):
         try:
             if method == "sim.run":
-                return self.submit(
+                submitted = self.submit(
                     params["input"],
                     detach=params.get("detach", True),
                     args=params.get("args", ()),
@@ -179,6 +179,24 @@ class JobQueue:
                     project=params.get("_project"),
                     project_dir=params.get("_project_dir"),
                 )
+                if not params.get("wait"):
+                    return submitted
+                run_id = submitted["run_id"]
+                timeout = max(5.0, float(params.get("timeout", 180.0)))
+                deadline = monotonic() + timeout
+                st = self.status(run_id)
+                while st["state"] in ("queued", "running") and monotonic() < deadline:
+                    sleep(0.25)
+                    st = self.status(run_id)
+                if st["state"] in ("queued", "running"):
+                    raise HarnessError(
+                        "E_SIM",
+                        f"Simulation {run_id} timed out after {timeout:g}s (still {st['state']})",
+                    )
+                if st["state"] != "succeeded":
+                    reason = st.get("diagnostic") or st.get("error") or ""
+                    raise HarnessError("E_SIM", f"Simulation {run_id} {st['state']}: {reason}".strip())
+                return {**st, "waited": True}
             if method == "sim.sweep":
                 from ..oob import scorecard
 

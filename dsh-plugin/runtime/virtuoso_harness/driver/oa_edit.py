@@ -100,6 +100,110 @@ def _skill_param_pairs(params: dict | None) -> str:
     return _skill_list([[str(k), str(v)] for k, v in params.items()])
 
 
+def _skill_pcell_params(params: dict | None) -> str:
+    if not params:
+        return "nil"
+    entries = []
+    for k, v in params.items():
+        key = q(str(k))
+        if isinstance(v, (list, tuple)) and len(v) == 2:
+            ptype, pval = str(v[0]), v[1]
+            if ptype == "boolean":
+                entries.append(f'list({key} "boolean" {"t" if pval else "nil"})')
+            elif ptype in ("int", "integer"):
+                entries.append(f'list({key} "int" {int(pval)})')
+            elif ptype == "float":
+                entries.append(f'list({key} "float" {float(pval):g})')
+            else:
+                entries.append(f'list({key} {q(ptype)} {q(str(pval))})')
+        elif isinstance(v, bool):
+            entries.append(f'list({key} "boolean" {"t" if v else "nil"})')
+        elif isinstance(v, int):
+            entries.append(f'list({key} "int" {v})')
+        elif isinstance(v, float):
+            entries.append(f'list({key} "float" {v:g})')
+        else:
+            entries.append(f'list({key} "string" {q(str(v))})')
+    return "list(" + " ".join(entries) + ")"
+
+
+def _split_wire_tjunctions(ops: list[dict], *, tol: float = 1e-4) -> list[dict]:
+    """Split orthogonal schematic add_wire segments at interior T-junction vertices so Cadence creates solder dots."""
+    anchors: list[tuple[float, float]] = []
+    has_wires = False
+    for op in ops:
+        kind = op.get("op")
+        if kind == "add_wire":
+            has_wires = True
+            for pt in op.get("points") or []:
+                if isinstance(pt, (list, tuple)) and len(pt) >= 2:
+                    anchors.append((float(pt[0]), float(pt[1])))
+        elif kind == "add_pin":
+            xy = op.get("xy")
+            if isinstance(xy, (list, tuple)) and len(xy) >= 2:
+                anchors.append((float(xy[0]), float(xy[1])))
+    if not has_wires or not anchors:
+        return ops
+
+    out: list[dict] = []
+    for op in ops:
+        if op.get("op") != "add_wire" or op.get("split_tjunctions") is False:
+            out.append(op)
+            continue
+        pts = [(float(p[0]), float(p[1])) for p in (op.get("points") or [])]
+        if len(pts) < 2:
+            out.append(op)
+            continue
+        sub_segs: list[tuple[tuple[float, float], tuple[float, float]]] = []
+        did_split = False
+        for a, b in zip(pts, pts[1:]):
+            ax, ay = a
+            bx, by = b
+            if abs(ax - bx) <= tol and abs(ay - by) > tol:
+                lo, hi = (ay, by) if ay < by else (by, ay)
+                mids = sorted(
+                    {
+                        round(py, 6)
+                        for px, py in anchors
+                        if abs(px - ax) <= tol and (lo + tol) < py < (hi - tol)
+                    },
+                    reverse=(ay > by),
+                )
+                if mids:
+                    did_split = True
+                    chain = [a, *[(ax, my) for my in mids], b]
+                    sub_segs.extend(zip(chain, chain[1:]))
+                    continue
+            elif abs(ay - by) <= tol and abs(ax - bx) > tol:
+                lo, hi = (ax, bx) if ax < bx else (bx, ax)
+                mids = sorted(
+                    {
+                        round(px, 6)
+                        for px, py in anchors
+                        if abs(py - ay) <= tol and (lo + tol) < px < (hi - tol)
+                    },
+                    reverse=(ax > bx),
+                )
+                if mids:
+                    did_split = True
+                    chain = [a, *[(mx, ay) for mx in mids], b]
+                    sub_segs.extend(zip(chain, chain[1:]))
+                    continue
+            sub_segs.append((a, b))
+        if not did_split:
+            out.append(op)
+            continue
+        mid_idx = len(sub_segs) // 2
+        for idx, (s0, s1) in enumerate(sub_segs):
+            sub_op = {"op": "add_wire", "points": [[s0[0], s0[1]], [s1[0], s1[1]]]}
+            if idx == mid_idx and op.get("label"):
+                sub_op["label"] = op["label"]
+                if "height" in op:
+                    sub_op["height"] = op["height"]
+            out.append(sub_op)
+    return out
+
+
 def edit(bridge, scratch, path, groups, *, patch):
     rows = call(bridge, "vhBatch", scratch, path, scratch, groups)
     changes = []
@@ -279,15 +383,24 @@ def _compile_op(op: dict) -> str:
     # ---- Layout ops (Analog Back-end) ----
     if kind == "place_inst":
         xy = op.get("xy", [0.0, 0.0])
-        expr = layout_ops.layout_create_param_inst(
-            op["lib"],
-            op["cell"],
-            op.get("view", "layout"),
-            op["name"],
-            float(xy[0]),
-            float(xy[1]),
-            op.get("orient", "R0"),
-        )
+        pcell_params = op.get("pcell_params") or {}
+        if pcell_params:
+            expr = (
+                f"dbCreateParamInstByMasterName(cv {q(op['lib'])} {q(op['cell'])} "
+                f"{q(op.get('view', 'layout'))} {q(op['name'])} "
+                f"list({float(xy[0]):g} {float(xy[1]):g}) {q(op.get('orient', 'R0'))} "
+                f"1 {_skill_pcell_params(pcell_params)})"
+            )
+        else:
+            expr = layout_ops.layout_create_param_inst(
+                op["lib"],
+                op["cell"],
+                op.get("view", "layout"),
+                op["name"],
+                float(xy[0]),
+                float(xy[1]),
+                op.get("orient", "R0"),
+            )
         params = op.get("params") or {}
         if params:
             return f"progn({expr} vhApplyParams(cv {q(op['name'])} {_skill_param_pairs(params)}))"
@@ -534,8 +647,9 @@ def apply_ops(bridge, scratch: str, cell: str, view: str, ops: list[dict]) -> di
         nonlocal total_applied, last_counter
         if not regular_batch:
             return
+        expanded = _split_wire_tjunctions(regular_batch)
         try:
-            stmts = [_compile_op(item) for item in regular_batch]
+            stmts = [_compile_op(item) for item in expanded]
         except (KeyError, TypeError, ValueError, IndexError) as exc:
             raise HarnessError("E_SANDBOX", f"Invalid structural patch op: {exc}") from exc
         script = "progn(" + " ".join(stmts) + " t)"

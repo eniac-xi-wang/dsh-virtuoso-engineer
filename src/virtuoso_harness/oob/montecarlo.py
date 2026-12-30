@@ -591,7 +591,9 @@ def run_monte_carlo(
     mc_id = secrets.token_hex(4)
     mc_dir = state_dir / "mc_runs" / f"mc_{mc_id}"
     mc_dir.mkdir(parents=True, exist_ok=True)
-    # Stage sibling local include files from src.parent so sandboxed Spectre runners can read them
+    # Rewrite and stage local non-section include files (e.g. OA DUT subckts) into mc_dir
+    mc_text = scorecard.stage_local_includes(mc_text, src.parent, mc_dir)
+    # Also stage remaining small sibling include files from src.parent for relative fallback
     for sib in src.parent.iterdir():
         if sib.is_file() and sib != src and sib.suffix.lower() in (".scs", ".spi", ".sp", ".inc", ".cdl", ".lib", ".l"):
             dst_sib = mc_dir / sib.name

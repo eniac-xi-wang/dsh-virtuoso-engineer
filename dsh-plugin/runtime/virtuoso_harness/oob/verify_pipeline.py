@@ -87,8 +87,7 @@ def parse_tech_constraints(raw) -> dict:
     min_width: dict[str, float] = {}
     min_spacing: dict[str, float] = {}
     min_area: dict[str, float] = {}
-    min_enclosure: list[dict] = []
-    seen_enc: set[tuple[str, str]] = set()
+    min_enclosure_map: dict[tuple[str, str], dict] = {}
 
     for row in raw_rules:
         if not isinstance(row, list) or len(row) < 3:
@@ -116,13 +115,15 @@ def parse_tech_constraints(raw) -> dict:
             if _SKIP_DRC_LAYERS.match(l1):
                 continue
             pair = _extract_enclosure_pair(val)
-            if pair is not None and pair[0] > 0:
+            if pair is not None and (pair[0] > 0 or (def_name == "minOppExtension" and pair[1] > 0)):
                 key = (l0, l1)
-                if key not in seen_enc:
-                    seen_enc.add(key)
-                    min_enclosure.append(
-                        {"outer": l0, "inner": l1, "min_ext": pair[0], "opp_ext": pair[1], "def": def_name}
-                    )
+                cand = {"outer": l0, "inner": l1, "min_ext": pair[0], "opp_ext": pair[1], "def": def_name}
+                prev = min_enclosure_map.get(key)
+                # minOppExtension carries exact asymmetric (e_min, e_opp) semantics and supersedes generic minExtensionDistance
+                if prev is None or (def_name == "minOppExtension" and prev.get("def") != "minOppExtension"):
+                    min_enclosure_map[key] = cand
+
+    min_enclosure = list(min_enclosure_map.values())
 
     vias = []
     for v in raw_vias:
@@ -333,37 +334,65 @@ def run_precheck_drc(
 
     # 4. Metal/Layer Enclosure over Via/Cut checks (only when inner is a cut/via layer to avoid false positives)
     for enc in tech_constraints.get("min_enclosure") or []:
-        outer_name, inner_name, min_ext = enc["outer"], enc["inner"], enc["min_ext"]
+        outer_name = enc["outer"]
+        inner_name = enc["inner"]
+        min_ext = float(enc.get("min_ext") or 0.0)
+        opp_ext = float(enc.get("opp_ext") or min_ext)
+        enc_def = str(enc.get("def") or "minEnclosure")
         if inner_name not in cut_layers:
             continue
         outer_r = regions.get(outer_name)
         inner_r = regions.get(inner_name)
         if outer_r is None or inner_r is None:
             continue
-        # Only check cuts that actually overlap this outer layer (e.g. CO over PO vs CO over OD)
-        relevant_cuts = inner_r & outer_r
+        # Select full cut polygons overlapping this outer layer so hanging cuts are caught cleanly
+        relevant_cuts = inner_r.overlapping(outer_r)
         if relevant_cuts.is_empty():
             continue
-        val_dbu = int(round(min_ext / dbu))
-        if val_dbu <= 0:
+        min_dbu = int(round(min_ext / dbu))
+        opp_dbu = int(round(opp_ext / dbu))
+        if min_dbu <= 0 and opp_dbu <= 0:
             continue
         checks_run += 1
-        ep_res = relevant_cuts.enclosed_check(outer_r, val_dbu)
-        # Also catch cuts hanging partially outside the enclosing metal
-        outside = relevant_cuts - outer_r
-        cnt = ep_res.count() + outside.count()
-        if cnt > 0:
-            boxes = [_edge_pair_box_um(ep, dbu) for ep in list(ep_res.each())[:max_boxes_per_rule]]
+        outer_merged = outer_r.merged()
+        outside = relevant_cuts - outer_merged
+        boxes: list[list[float]] = []
+        cnt = outside.count()
+        for p in list(outside.each())[:max_boxes_per_rule]:
+            boxes.append(_poly_box_um(p, dbu))
+
+        if enc_def == "minOppExtension" and opp_dbu > min_dbu:
+            # OA minOppExtension [e_min, e_opp]: all 4 sides >= e_min AND >=1 opposite pair >= e_opp
+            if min_dbu > 0:
+                ep_min = relevant_cuts.enclosed_check(outer_merged, min_dbu)
+                cnt += ep_min.count()
+                if len(boxes) < max_boxes_per_rule:
+                    for ep in list(ep_min.each())[: max_boxes_per_rule - len(boxes)]:
+                        boxes.append(_edge_pair_box_um(ep, dbu))
+            fail_x = relevant_cuts.overlapping(relevant_cuts - outer_merged.sized(-opp_dbu, 0, 2))
+            fail_y = relevant_cuts.overlapping(relevant_cuts - outer_merged.sized(0, -opp_dbu, 2))
+            fail_opp = fail_x & fail_y
+            cnt += fail_opp.count()
             if len(boxes) < max_boxes_per_rule:
-                for p in list(outside.each())[: max_boxes_per_rule - len(boxes)]:
+                for p in list(fail_opp.each())[: max_boxes_per_rule - len(boxes)]:
                     boxes.append(_poly_box_um(p, dbu))
+            desc = f"{outer_name} encloses {inner_name} >= {min_ext:g} um (opposite sides >= {opp_ext:g} um)"
+        else:
+            ep_res = relevant_cuts.enclosed_check(outer_merged, max(min_dbu, opp_dbu))
+            cnt += ep_res.count()
+            if len(boxes) < max_boxes_per_rule:
+                for ep in list(ep_res.each())[: max_boxes_per_rule - len(boxes)]:
+                    boxes.append(_edge_pair_box_um(ep, dbu))
+            desc = f"{outer_name} encloses {inner_name} >= {max(min_ext, opp_ext):g} um"
+
+        if cnt > 0:
             rule_results.append(
                 {
                     "rule": f"{outer_name}.{inner_name}.minEnc",
                     "kind": "minEnclosure",
                     "layer": f"{outer_name}/{inner_name}",
-                    "limit_um": round(min_ext, 4),
-                    "description": f"{outer_name} encloses {inner_name} >= {min_ext:g} um",
+                    "limit_um": round(max(min_ext, opp_ext), 4),
+                    "description": desc,
                     "count": cnt,
                     "boxes": boxes,
                 }

@@ -57,9 +57,22 @@ def _cell_filter_set(raw) -> set[str] | None:
     return set(tokens) if tokens else None
 
 
-def _patch(method, params):
+def _patch(method, params, *, work_dir: Path | None = None, project_dir: Path | None = None):
     if method == "edit.patch":
         raw = params["patch"]
+        if isinstance(raw, str):
+            stripped = raw.strip()
+            if stripped.startswith("@") and len(stripped) > 1:
+                rel = Path(stripped[1:]).expanduser()
+                cand = rel
+                if not rel.is_absolute():
+                    for base in (project_dir, work_dir):
+                        if base is not None and (base / rel).is_file():
+                            cand = base / rel
+                            break
+                if not cand.is_file():
+                    raise ValueError(f"Patch file not found: {stripped[1:]}")
+                raw = cand.read_text(encoding="utf-8")
         batch = json.loads(raw) if isinstance(raw, str) else raw
         return batch if isinstance(batch, list) else [batch]
     pairs = [s.partition("=") for s in params["params"]]
@@ -270,7 +283,12 @@ class Sandbox:
         structural_ops = []
         allowed = {(row[0], row[1]) for row in self.active.get("views", [])}
         try:
-            for item in _patch(method, params):
+            for item in _patch(
+                method,
+                params,
+                work_dir=self.work_dir,
+                project_dir=self.active_project_dir,
+            ):
                 pair = item["cell"], item["view"]
                 if item["lib"] != self.name:
                     raise ValueError(f"Target must be in Scratch library {self.name}")
@@ -284,17 +302,7 @@ class Sandbox:
                         }
                     )
                     continue
-                if item.get("create_symbol"):
-                    structural_ops.append(
-                        {
-                            "cell": pair[0],
-                            "view": "symbol",
-                            "action": "create_symbol",
-                            "source_view": item.get("source_view", "schematic"),
-                            "ops": [],
-                        }
-                    )
-                    continue
+                handled_structural = False
                 if "ops" in item:
                     ops = item["ops"]
                     create = bool(item.get("create", False))
@@ -313,6 +321,20 @@ class Sandbox:
                             "ops": ops,
                         }
                     )
+                    handled_structural = True
+                if item.get("create_symbol"):
+                    structural_ops.append(
+                        {
+                            "cell": pair[0],
+                            "view": "symbol",
+                            "action": "create_symbol",
+                            "source_view": item.get("source_view")
+                            or (pair[1] if handled_structural else "schematic"),
+                            "ops": [],
+                        }
+                    )
+                    handled_structural = True
+                if handled_structural:
                     continue
                 if pair not in allowed:
                     raise ValueError(f"Target must be a forked view in {self.name}")
