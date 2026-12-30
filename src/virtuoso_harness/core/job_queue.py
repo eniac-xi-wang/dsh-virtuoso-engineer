@@ -74,6 +74,7 @@ class JobQueue:
         "sim.eval",
         "sim.scorecard",
         "sim.sweep",
+        "sim.mc",
         "snap.wave",
     }
 
@@ -198,6 +199,44 @@ class JobQueue:
                     max_runs=int(params.get("max_runs", 16)),
                     wait=bool(params.get("wait", True)),
                     timeout=float(params.get("timeout", 180.0)),
+                )
+            if method == "sim.mc":
+                from ..oob import montecarlo
+
+                base_dir = params.get("_project_dir") or self.work_dir
+                in_path = self._resolve_input(params["input"], project_dir=params.get("_project_dir"))
+                out_card_raw = params.get("out_card")
+                out_card = (
+                    (self.work_dir / Path(out_card_raw).expanduser()).resolve()
+                    if out_card_raw
+                    else None
+                )
+                out_plot_raw = params.get("out_plot")
+                out_plot = (
+                    (self.work_dir / Path(out_plot_raw).expanduser()).resolve()
+                    if out_plot_raw
+                    else None
+                )
+                return montecarlo.run_monte_carlo(
+                    self,
+                    base_dir,
+                    self.state,
+                    input_file=str(in_path),
+                    samples=int(params.get("samples", 30)),
+                    variation=str(params.get("variation") or "all"),
+                    seed=int(params.get("seed", 1)),
+                    section=params.get("section"),
+                    ac_signal=params.get("ac_signal"),
+                    tran_signal=params.get("tran_signal"),
+                    dc_signal=params.get("dc_signal"),
+                    audit_op=bool(params.get("audit_op", True)),
+                    spec=params.get("spec"),
+                    vds_margin=float(params.get("vds_margin", 0.04)),
+                    wait=bool(params.get("wait", True)),
+                    timeout=float(params.get("timeout", 300.0)),
+                    title=params.get("title"),
+                    out_card=out_card,
+                    out_plot=out_plot,
                 )
             if method == "sim.scorecard":
                 from ..oob import scorecard

@@ -263,6 +263,15 @@ def register(commands, options):
         metavar="FILE",
         help="Audit OA schematic instance/net/parameter parity against an existing Spectre netlist",
     )
+    pdk = command(
+        inspect,
+        "pdk",
+        "inspect.pdk",
+        help="Offline PDK/library/cell/model/corner/rule-deck discovery from cds.lib (no Virtuoso license needed)",
+    )
+    pdk.add_argument("--lib", help="Filter to a specific library name")
+    pdk.add_argument("--query", help="Cell name substring or glob pattern (e.g. 'nch*', 'res', 'mim')")
+    pdk.add_argument("--limit", type=int, default=40, help="Max matched cells to return (default 40)")
 
     sim = group("sim", "Queue simulations or DRC/LVS/PEX verification jobs and query results")
     run = command(sim, "run", "sim.run", help="Submit asynchronously and return a run ID")
@@ -401,6 +410,60 @@ def register(commands, options):
         metavar="FILE",
         help="Optional path on daemon host to save Live Stage Verification Review Card JSON",
     )
+
+    mc = command(
+        sim,
+        "mc",
+        "sim.mc",
+        help="Run Spectre Monte Carlo mismatch/process/yield analysis with Cpk stats, histogram PNG & Review Card",
+    )
+    mc.add_argument("input", metavar="BASE_NETLIST")
+    mc.add_argument("--samples", type=int, default=30, help="Number of Monte Carlo samples (2..500, default 30)")
+    mc.add_argument(
+        "--variation",
+        choices=("all", "mismatch", "process"),
+        default="all",
+        help="Statistical variation mode (default all)",
+    )
+    mc.add_argument("--seed", type=int, default=1, help="Random seed (default 1)")
+    mc.add_argument("--section", help="Optional model include section override (e.g. mc, tt_mc)")
+    mc.add_argument("--ac-signal", dest="ac_signal", help="AC output node name for gain/BW/PM distribution")
+    mc.add_argument("--tran-signal", dest="tran_signal", help="Transient output node name")
+    mc.add_argument(
+        "--dc-signal",
+        dest="dc_signal",
+        help="DC scalar node or differential expression (e.g. out or outp-outn for offset Vos)",
+    )
+    mc.add_argument("--no-op", dest="audit_op", action="store_false", default=True, help="Skip per-sample MOSFET OP audit")
+    mc.add_argument("--spec", help='JSON spec limits or @path.json for Yield % and Cpk calculation')
+    mc.add_argument("--vds-margin", dest="vds_margin", type=float, default=0.04)
+    mc.add_argument("--no-wait", dest="wait", action="store_false", default=True)
+    mc.add_argument("--timeout", type=float, default=300.0, metavar="SEC")
+    mc.add_argument("--title", help="Custom title for histogram PNG and Review Card")
+    mc.add_argument("--out-card", dest="out_card", metavar="FILE")
+    mc.add_argument("--out-plot", dest="out_plot", metavar="FILE", help="Optional PNG path for Monte Carlo histogram")
+
+    maestro = command(
+        sim,
+        "maestro",
+        "sim.maestro",
+        help="Inspect, configure (Scratch-guarded), run, or read results from an ADE Maestro / Assembler view",
+    )
+    maestro.add_argument("lib")
+    maestro.add_argument("cell")
+    maestro.add_argument("view", nargs="?", default="maestro")
+    maestro.add_argument(
+        "--action",
+        choices=("inspect", "set-var", "set-corner", "run", "results"),
+        default="inspect",
+    )
+    maestro.add_argument("--var", action="append", metavar="NAME=VAL", help="Design variable update (repeatable)")
+    maestro.add_argument(
+        "--corner", action="append", metavar="NAME=on|off", help="Corner enable/disable update (repeatable)"
+    )
+    maestro.add_argument("--history", help="Specific Maestro history name (e.g. Interactive.1)")
+    maestro.add_argument("--timeout", type=float, default=600.0, metavar="SEC")
+    maestro.add_argument("--out-card", dest="out_card", metavar="FILE")
 
     sweep = command(
         sim,

@@ -32,7 +32,12 @@ Instead of raw `vh eval`, use `vh edit patch` with declarative `ops` inside Scra
   ]
 }
 ```
-Supported schematic ops: `add_inst`, `delete_inst`, `delete_insts`, `move_inst`, `rotate_inst`, `copy_inst`, `move_group`, `copy_group`, `add_pin`, `add_wire`, `wire_terms`, `label_term`, `set_display`.
+Supported schematic ops: `add_inst`, `delete_inst`, `delete_insts`, `move_inst`, `rotate_inst`, `copy_inst`, `move_group`, `copy_group`, `add_pin`, `add_wire`, `wire_terms`, `label_term`, `set_display`, `auto_route`.
+
+`auto_route` runs an obstacle-avoiding orthogonal A* schematic wire router over existing instances/pins (skipping supply rails `vdd`/`vss`/`gnd` by default so supplies stay clean stubs, replacing redundant stub wires on routed nets, adding one clean net label per net, and running `schCheck`):
+```json
+{"op": "auto_route", "skip_nets": ["vdd", "vss", "gnd", "gnd!"], "replace_existing_wires": true, "grid": 0.125}
+```
 
 ### Hierarchical symbol generation & view management
 Use top-level patch flags inside `vh edit patch`:

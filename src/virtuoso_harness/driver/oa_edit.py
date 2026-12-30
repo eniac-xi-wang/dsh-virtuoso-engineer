@@ -525,19 +525,82 @@ def _compile_op(op: dict) -> str:
 def apply_ops(bridge, scratch: str, cell: str, view: str, ops: list[dict]) -> dict:
     if not ops:
         raise HarnessError("E_SANDBOX", "Empty structural ops list")
-    try:
-        stmts = [_compile_op(item) for item in ops]
-    except (KeyError, TypeError, ValueError, IndexError) as exc:
-        raise HarnessError("E_SANDBOX", f"Invalid structural patch op: {exc}") from exc
-    script = "progn(" + " ".join(stmts) + " t)"
-    result = call(bridge, "vhApplyOps", scratch, cell, view, script)
-    return {
+    regular_batch: list[dict] = []
+    total_applied = 0
+    last_counter = None
+    routing_summary = None
+
+    def _flush_regular():
+        nonlocal total_applied, last_counter
+        if not regular_batch:
+            return
+        try:
+            stmts = [_compile_op(item) for item in regular_batch]
+        except (KeyError, TypeError, ValueError, IndexError) as exc:
+            raise HarnessError("E_SANDBOX", f"Invalid structural patch op: {exc}") from exc
+        script = "progn(" + " ".join(stmts) + " t)"
+        res = call(bridge, "vhApplyOps", scratch, cell, view, script)
+        total_applied += len(regular_batch)
+        if isinstance(res, list) and len(res) > 3:
+            last_counter = res[3]
+        regular_batch.clear()
+
+    for item in ops:
+        kind = str(item.get("op") or "").strip().lower()
+        if kind == "auto_route":
+            _flush_regular()
+            from . import schematic_router
+
+            geo_raw = call(bridge, "vhSchematicGeo", scratch, cell, view)
+            plan = schematic_router.plan_schematic_routes(
+                geo_raw,
+                nets_filter=item.get("nets"),
+                skip_nets=item.get("skip_nets"),
+                grid=float(item.get("grid", 0.125)),
+            )
+            route_specs = [
+                [r["net"], r["segments"], r["label_xy"]] for r in (plan.get("routes") or [])
+            ]
+            wires_created = 0
+            labels_created = 0
+            if route_specs:
+                apply_res = call(
+                    bridge,
+                    "vhApplyRoutedWires",
+                    scratch,
+                    cell,
+                    view,
+                    route_specs,
+                    bool(item.get("replace_existing_wires", True)),
+                    bool(item.get("keep_labels", True)),
+                )
+                if isinstance(apply_res, list) and len(apply_res) >= 6:
+                    last_counter = apply_res[3]
+                    wires_created = int(apply_res[4] or 0)
+                    labels_created = int(apply_res[5] or 0)
+            total_applied += 1
+            routing_summary = {
+                "step": plan["step"],
+                "routed_nets": plan["routed_nets"],
+                "skipped_nets": plan["skipped_nets"],
+                "failed_nets": plan["failed_nets"],
+                "wires_created": wires_created,
+                "labels_created": labels_created,
+            }
+        else:
+            regular_batch.append(item)
+
+    _flush_regular()
+    out = {
         "cell": cell,
         "view": view,
-        "ops_applied": len(ops),
-        "counter": result[3] if isinstance(result, list) and len(result) > 3 else None,
+        "ops_applied": total_applied,
+        "counter": last_counter,
         "verified": True,
     }
+    if routing_summary is not None:
+        out["routing"] = routing_summary
+    return out
 
 
 def _is_default_noise(value, default) -> bool:

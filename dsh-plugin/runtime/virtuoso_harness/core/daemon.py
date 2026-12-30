@@ -592,9 +592,18 @@ class Daemon:
             )
         if method == "api.search":
             return search(**params, bridge=self.bridge)
+        if method == "inspect.pdk":
+            from ..oob import pdk_index
+
+            return pdk_index.inspect_pdk(
+                self.work_dir,
+                lib=params.get("lib"),
+                query=params.get("query"),
+                limit=int(params.get("limit", 40)),
+            )
         if method in self.jobs.methods:
             dispatch_params = params
-            if method in ("sim.run", "sim.sweep", "sim.scorecard"):
+            if method in ("sim.run", "sim.sweep", "sim.scorecard", "sim.mc"):
                 dispatch_params = {
                     **params,
                     "_project": self.sandbox.active_project,
@@ -623,7 +632,7 @@ class Daemon:
                     overlay=bool(params.get("overlay", False)),
                     metadata=result.metadata,
                 )
-            elif method == "sim.scorecard" and isinstance(result, dict) and result.get("card"):
+            elif method in ("sim.scorecard", "sim.mc") and isinstance(result, dict) and result.get("card"):
                 self._emit(
                     "review.card",
                     result["card"].get("title") or "Design Verification Scorecard",
@@ -677,6 +686,9 @@ class Daemon:
         elif method == "sim.verify":
             if not params.get("lib") or not params.get("cell"):
                 raise HarnessError("E_SIM", "sim.verify requires lib and cell")
+        elif method == "sim.maestro":
+            if not params.get("lib") or not params.get("cell"):
+                raise HarnessError("E_SIM", "sim.maestro requires lib and cell")
         elif method not in {
             "eval",
             "inspect.libs",
@@ -896,6 +908,36 @@ class Daemon:
                     self._emit(
                         "review.card",
                         result["card"].get("title") or f"Verification ({params.get('mode', 'drc').upper()})",
+                        card=result["card"],
+                    )
+                return result
+            if method == "sim.maestro":
+                from ..driver import maestro_bridge
+
+                out_card_raw = params.get("out_card")
+                out_card = (
+                    (self.work_dir / Path(out_card_raw).expanduser()).resolve()
+                    if out_card_raw
+                    else None
+                )
+                result = maestro_bridge.run_maestro(
+                    self.bridge,
+                    lib=params["lib"],
+                    cell=params["cell"],
+                    view=params.get("view") or "maestro",
+                    action=params.get("action") or "inspect",
+                    active_scratch=self.sandbox.name,
+                    display_mode=self.display_mode,
+                    var_specs=params.get("var"),
+                    corner_specs=params.get("corner"),
+                    history=params.get("history"),
+                    timeout=float(params.get("timeout", 600.0)),
+                    out_card=out_card,
+                )
+                if isinstance(result, dict) and result.get("card"):
+                    self._emit(
+                        "review.card",
+                        result["card"].get("title") or f"ADE Maestro ({params.get('action', 'inspect')})",
                         card=result["card"],
                     )
                 return result

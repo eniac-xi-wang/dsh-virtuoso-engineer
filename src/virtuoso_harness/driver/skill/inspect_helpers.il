@@ -1806,3 +1806,57 @@ procedure(vhLayoutPins(lib cell view)
     reverse(out)
   )
 )
+
+procedure(vhApplyRoutedWires(lib cell view routeSpecs replaceExisting keepLabels)
+  let((cv routedSet createdWires createdLabels)
+    vhAssertClosed(lib cell view)
+    cv = vhWritable(lib cell view)
+    routedSet = makeTable("vhRoutedNets" nil)
+    createdWires = 0
+    createdLabels = 0
+    unwindProtect(
+      progn(
+        foreach(spec routeSpecs
+          when(stringp(car(spec))
+            routedSet[car(spec)] = t))
+        when(replaceExisting
+          foreach(sh copy(cv~>shapes)
+            let((nname lyr)
+              lyr = sh~>layerName
+              nname = cond(
+                (sh~>net && stringp(sh~>net~>name) sh~>net~>name)
+                (sh~>objType == "label" && stringp(sh~>theLabel) sh~>theLabel)
+                (t nil))
+              when(nname && routedSet[nname] && (lyr == "wire" || lyr == "wireLabel")
+                errset(dbDeleteObject(sh) nil)))))
+        foreach(spec routeSpecs
+          let((netName segs labelXy lastWire)
+            netName = car(spec)
+            segs = cadr(spec)
+            labelXy = caddr(spec)
+            lastWire = nil
+            foreach(seg segs
+              let((pts wRes)
+                pts = foreach(mapcar pt seg list(vhToFloat(car(pt)) vhToFloat(cadr(pt))))
+                when(length(pts) >= 2
+                  wRes = car(errset(schCreateWire(cv "draw" "full" pts 0.0625 0.0625 0.0) nil))
+                  when(wRes
+                    createdWires = createdWires + 1
+                    lastWire = if(listp(wRes) car(wRes) wRes)))))
+            when(keepLabels && labelXy && length(labelXy) == 2 && stringp(netName)
+              let((lpt lRes)
+                lpt = list(vhToFloat(car(labelXy)) vhToFloat(cadr(labelXy)))
+                lRes = when(lastWire
+                  car(errset(schCreateWireLabel(cv lastWire lpt netName "centerCenter" "R0" "stick" 0.0625 nil) nil)))
+                unless(lRes
+                  lRes = car(errset(dbCreateLabel(cv list("wire" "label") lpt netName "centerCenter" "R0" "stick" 0.0625) nil)))
+                when(lRes
+                  createdLabels = createdLabels + 1)))))
+        vhCheck(cv)
+        unless(dbSave(cv)
+          vhFail("E_CDF_VERIFY" "dbSave failed after auto_route"))
+        list(lib cell view dbGetCellViewCounter(cv) createdWires createdLabels)
+      )
+      vhRelease(cv))
+  )
+)
