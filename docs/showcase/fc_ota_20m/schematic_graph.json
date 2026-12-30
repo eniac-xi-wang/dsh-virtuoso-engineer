@@ -1,0 +1,1041 @@
+{
+  "instances": [
+    {
+      "name": "PIN1",
+      "lib": "basic",
+      "cell": "ipin",
+      "view": "symbol",
+      "terminals": [],
+      "xy": [
+        8.25,
+        2.25
+      ],
+      "orient": "R0",
+      "bbox": [
+        [
+          7.89375,
+          2.0875
+        ],
+        [
+          8.25,
+          2.3125
+        ]
+      ]
+    },
+    {
+      "name": "PIN0",
+      "lib": "basic",
+      "cell": "ipin",
+      "view": "symbol",
+      "terminals": [],
+      "xy": [
+        8.25,
+        3.25
+      ],
+      "orient": "R0",
+      "bbox": [
+        [
+          7.89375,
+          3.0875
+        ],
+        [
+          8.25,
+          3.3125
+        ]
+      ]
+    },
+    {
+      "name": "PIN2",
+      "lib": "basic",
+      "cell": "opin",
+      "view": "symbol",
+      "terminals": [],
+      "xy": [
+        16.5,
+        3.5
+      ],
+      "orient": "R0",
+      "bbox": [
+        [
+          16.5,
+          3.3375
+        ],
+        [
+          16.85625,
+          3.5625
+        ]
+      ]
+    },
+    {
+      "name": "PIN4",
+      "lib": "basic",
+      "cell": "iopin",
+      "view": "symbol",
+      "terminals": [],
+      "xy": [
+        0.75,
+        0.0
+      ],
+      "orient": "R0",
+      "bbox": [
+        [
+          0.6375,
+          -0.0625
+        ],
+        [
+          0.8625,
+          0.25625
+        ]
+      ]
+    },
+    {
+      "name": "PIN3",
+      "lib": "basic",
+      "cell": "iopin",
+      "view": "symbol",
+      "terminals": [],
+      "xy": [
+        0.75,
+        7.25
+      ],
+      "orient": "R0",
+      "bbox": [
+        [
+          0.6375,
+          7.1875
+        ],
+        [
+          0.8625,
+          7.50625
+        ]
+      ]
+    },
+    {
+      "name": "RBIAS",
+      "lib": "tsmcN65",
+      "cell": "rppolywo",
+      "view": "symbol",
+      "terminals": [
+        {
+          "name": "MINUS",
+          "net": "vb_n"
+        },
+        {
+          "name": "PLUS",
+          "net": "vdd"
+        }
+      ],
+      "xy": [
+        1.75,
+        6.25
+      ],
+      "orient": "R0",
+      "bbox": [
+        [
+          0.9875,
+          5.64375
+        ],
+        [
+          2.33125,
+          6.34375
+        ]
+      ]
+    },
+    {
+      "name": "MNCASO",
+      "lib": "tsmcN65",
+      "cell": "nch",
+      "view": "symbol",
+      "terminals": [
+        {
+          "name": "D",
+          "net": "out"
+        },
+        {
+          "name": "B",
+          "net": "gnd"
+        },
+        {
+          "name": "G",
+          "net": "vb_nc"
+        },
+        {
+          "name": "S",
+          "net": "Y2"
+        }
+      ],
+      "xy": [
+        14.75,
+        2.75
+      ],
+      "orient": "R0",
+      "bbox": [
+        [
+          14.325,
+          2.26875
+        ],
+        [
+          15.575,
+          3.03125
+        ]
+      ]
+    },
+    {
+      "name": "MNCASR",
+      "lib": "tsmcN65",
+      "cell": "nch",
+      "view": "symbol",
+      "terminals": [
+        {
+          "name": "D",
+          "net": "Z1"
+        },
+        {
+          "name": "B",
+          "net": "gnd"
+        },
+        {
+          "name": "G",
+          "net": "vb_nc"
+        },
+        {
+          "name": "S",
+          "net": "Y1"
+        }
+      ],
+      "xy": [
+        13.0,
+        2.75
+      ],
+      "orient": "MY",
+      "bbox": [
+        [
+          12.175,
+          2.26875
+        ],
+        [
+          13.425,
+          3.03125
+        ]
+      ]
+    },
+    {
+      "name": "MNTAIL",
+      "lib": "tsmcN65",
+      "cell": "nch",
+      "view": "symbol",
+      "terminals": [
+        {
+          "name": "D",
+          "net": "tail"
+        },
+        {
+          "name": "B",
+          "net": "gnd"
+        },
+        {
+          "name": "G",
+          "net": "vb_n"
+        },
+        {
+          "name": "S",
+          "net": "gnd"
+        }
+      ],
+      "xy": [
+        9.75,
+        1.25
+      ],
+      "orient": "R0",
+      "bbox": [
+        [
+          9.325,
+          0.76875
+        ],
+        [
+          10.575,
+          1.53125
+        ]
+      ]
+    },
+    {
+      "name": "MN_BPC",
+      "lib": "tsmcN65",
+      "cell": "nch",
+      "view": "symbol",
+      "terminals": [
+        {
+          "name": "D",
+          "net": "vb_pc"
+        },
+        {
+          "name": "B",
+          "net": "gnd"
+        },
+        {
+          "name": "G",
+          "net": "vb_n"
+        },
+        {
+          "name": "S",
+          "net": "gnd"
+        }
+      ],
+      "xy": [
+        5.0,
+        1.25
+      ],
+      "orient": "R0",
+      "bbox": [
+        [
+          4.575,
+          0.76875
+        ],
+        [
+          5.825,
+          1.53125
+        ]
+      ]
+    },
+    {
+      "name": "MN_BP",
+      "lib": "tsmcN65",
+      "cell": "nch",
+      "view": "symbol",
+      "terminals": [
+        {
+          "name": "D",
+          "net": "vb_p"
+        },
+        {
+          "name": "B",
+          "net": "gnd"
+        },
+        {
+          "name": "G",
+          "net": "vb_n"
+        },
+        {
+          "name": "S",
+          "net": "gnd"
+        }
+      ],
+      "xy": [
+        3.25,
+        1.25
+      ],
+      "orient": "R0",
+      "bbox": [
+        [
+          2.825,
+          0.76875
+        ],
+        [
+          4.075,
+          1.53125
+        ]
+      ]
+    },
+    {
+      "name": "MN_REF",
+      "lib": "tsmcN65",
+      "cell": "nch",
+      "view": "symbol",
+      "terminals": [
+        {
+          "name": "D",
+          "net": "vb_n"
+        },
+        {
+          "name": "B",
+          "net": "gnd"
+        },
+        {
+          "name": "G",
+          "net": "vb_n"
+        },
+        {
+          "name": "S",
+          "net": "gnd"
+        }
+      ],
+      "xy": [
+        1.5,
+        1.25
+      ],
+      "orient": "R0",
+      "bbox": [
+        [
+          1.075,
+          0.76875
+        ],
+        [
+          2.325,
+          1.53125
+        ]
+      ]
+    },
+    {
+      "name": "MPCASO",
+      "lib": "tsmcN65",
+      "cell": "pch",
+      "view": "symbol",
+      "terminals": [
+        {
+          "name": "D",
+          "net": "out"
+        },
+        {
+          "name": "B",
+          "net": "vdd"
+        },
+        {
+          "name": "G",
+          "net": "vb_pc"
+        },
+        {
+          "name": "S",
+          "net": "X2"
+        }
+      ],
+      "xy": [
+        14.75,
+        4.25
+      ],
+      "orient": "R0",
+      "bbox": [
+        [
+          14.325,
+          3.7625
+        ],
+        [
+          15.56875,
+          4.525
+        ]
+      ]
+    },
+    {
+      "name": "MPTOPO",
+      "lib": "tsmcN65",
+      "cell": "pch",
+      "view": "symbol",
+      "terminals": [
+        {
+          "name": "D",
+          "net": "X2"
+        },
+        {
+          "name": "B",
+          "net": "vdd"
+        },
+        {
+          "name": "G",
+          "net": "vb_p"
+        },
+        {
+          "name": "S",
+          "net": "vdd"
+        }
+      ],
+      "xy": [
+        14.75,
+        5.75
+      ],
+      "orient": "R0",
+      "bbox": [
+        [
+          14.325,
+          5.2625
+        ],
+        [
+          15.56875,
+          6.025
+        ]
+      ]
+    },
+    {
+      "name": "MPCASR",
+      "lib": "tsmcN65",
+      "cell": "pch",
+      "view": "symbol",
+      "terminals": [
+        {
+          "name": "D",
+          "net": "Z1"
+        },
+        {
+          "name": "B",
+          "net": "vdd"
+        },
+        {
+          "name": "G",
+          "net": "vb_pc"
+        },
+        {
+          "name": "S",
+          "net": "X1"
+        }
+      ],
+      "xy": [
+        13.0,
+        4.25
+      ],
+      "orient": "MY",
+      "bbox": [
+        [
+          12.18125,
+          3.7625
+        ],
+        [
+          13.425,
+          4.525
+        ]
+      ]
+    },
+    {
+      "name": "MPTOPR",
+      "lib": "tsmcN65",
+      "cell": "pch",
+      "view": "symbol",
+      "terminals": [
+        {
+          "name": "D",
+          "net": "X1"
+        },
+        {
+          "name": "B",
+          "net": "vdd"
+        },
+        {
+          "name": "G",
+          "net": "vb_p"
+        },
+        {
+          "name": "S",
+          "net": "vdd"
+        }
+      ],
+      "xy": [
+        13.0,
+        5.75
+      ],
+      "orient": "MY",
+      "bbox": [
+        [
+          12.18125,
+          5.2625
+        ],
+        [
+          13.425,
+          6.025
+        ]
+      ]
+    },
+    {
+      "name": "MP_BNC",
+      "lib": "tsmcN65",
+      "cell": "pch",
+      "view": "symbol",
+      "terminals": [
+        {
+          "name": "D",
+          "net": "vb_nc"
+        },
+        {
+          "name": "B",
+          "net": "vdd"
+        },
+        {
+          "name": "G",
+          "net": "vb_p"
+        },
+        {
+          "name": "S",
+          "net": "vdd"
+        }
+      ],
+      "xy": [
+        6.75,
+        5.75
+      ],
+      "orient": "R0",
+      "bbox": [
+        [
+          6.325,
+          5.2625
+        ],
+        [
+          7.56875,
+          6.025
+        ]
+      ]
+    },
+    {
+      "name": "MP_CASB",
+      "lib": "tsmcN65",
+      "cell": "pch",
+      "view": "symbol",
+      "terminals": [
+        {
+          "name": "D",
+          "net": "vb_pc"
+        },
+        {
+          "name": "B",
+          "net": "vdd"
+        },
+        {
+          "name": "G",
+          "net": "vb_pc"
+        },
+        {
+          "name": "S",
+          "net": "vdd"
+        }
+      ],
+      "xy": [
+        5.0,
+        4.25
+      ],
+      "orient": "R0",
+      "bbox": [
+        [
+          4.575,
+          3.7625
+        ],
+        [
+          5.81875,
+          4.525
+        ]
+      ]
+    },
+    {
+      "name": "MP_REF",
+      "lib": "tsmcN65",
+      "cell": "pch",
+      "view": "symbol",
+      "terminals": [
+        {
+          "name": "D",
+          "net": "vb_p"
+        },
+        {
+          "name": "B",
+          "net": "vdd"
+        },
+        {
+          "name": "G",
+          "net": "vb_p"
+        },
+        {
+          "name": "S",
+          "net": "vdd"
+        }
+      ],
+      "xy": [
+        3.25,
+        5.75
+      ],
+      "orient": "R0",
+      "bbox": [
+        [
+          2.825,
+          5.2625
+        ],
+        [
+          4.06875,
+          6.025
+        ]
+      ]
+    },
+    {
+      "name": "MNMIRO",
+      "lib": "tsmcN65",
+      "cell": "nch_hvt",
+      "view": "symbol",
+      "terminals": [
+        {
+          "name": "D",
+          "net": "Y2"
+        },
+        {
+          "name": "B",
+          "net": "gnd"
+        },
+        {
+          "name": "G",
+          "net": "Z1"
+        },
+        {
+          "name": "S",
+          "net": "gnd"
+        }
+      ],
+      "xy": [
+        14.75,
+        1.25
+      ],
+      "orient": "R0",
+      "bbox": [
+        [
+          14.325,
+          0.76875
+        ],
+        [
+          15.575,
+          1.53125
+        ]
+      ]
+    },
+    {
+      "name": "MNMIRR",
+      "lib": "tsmcN65",
+      "cell": "nch_hvt",
+      "view": "symbol",
+      "terminals": [
+        {
+          "name": "D",
+          "net": "Y1"
+        },
+        {
+          "name": "B",
+          "net": "gnd"
+        },
+        {
+          "name": "G",
+          "net": "Z1"
+        },
+        {
+          "name": "S",
+          "net": "gnd"
+        }
+      ],
+      "xy": [
+        13.0,
+        1.25
+      ],
+      "orient": "MY",
+      "bbox": [
+        [
+          12.175,
+          0.76875
+        ],
+        [
+          13.425,
+          1.53125
+        ]
+      ]
+    },
+    {
+      "name": "MN_CASB",
+      "lib": "tsmcN65",
+      "cell": "nch_hvt",
+      "view": "symbol",
+      "terminals": [
+        {
+          "name": "D",
+          "net": "vb_nc"
+        },
+        {
+          "name": "B",
+          "net": "gnd"
+        },
+        {
+          "name": "G",
+          "net": "vb_nc"
+        },
+        {
+          "name": "S",
+          "net": "gnd"
+        }
+      ],
+      "xy": [
+        6.75,
+        2.75
+      ],
+      "orient": "R0",
+      "bbox": [
+        [
+          6.325,
+          2.26875
+        ],
+        [
+          7.575,
+          3.03125
+        ]
+      ]
+    },
+    {
+      "name": "MNINN",
+      "lib": "tsmcN65",
+      "cell": "nch_lvt",
+      "view": "symbol",
+      "terminals": [
+        {
+          "name": "D",
+          "net": "X2"
+        },
+        {
+          "name": "B",
+          "net": "gnd"
+        },
+        {
+          "name": "G",
+          "net": "vinm"
+        },
+        {
+          "name": "S",
+          "net": "tail"
+        }
+      ],
+      "xy": [
+        10.75,
+        3.25
+      ],
+      "orient": "MY",
+      "bbox": [
+        [
+          9.925,
+          2.76875
+        ],
+        [
+          11.175,
+          3.53125
+        ]
+      ]
+    },
+    {
+      "name": "MNINP",
+      "lib": "tsmcN65",
+      "cell": "nch_lvt",
+      "view": "symbol",
+      "terminals": [
+        {
+          "name": "D",
+          "net": "X1"
+        },
+        {
+          "name": "B",
+          "net": "gnd"
+        },
+        {
+          "name": "G",
+          "net": "vinp"
+        },
+        {
+          "name": "S",
+          "net": "tail"
+        }
+      ],
+      "xy": [
+        9.25,
+        3.25
+      ],
+      "orient": "R0",
+      "bbox": [
+        [
+          8.825,
+          2.76875
+        ],
+        [
+          10.075,
+          3.53125
+        ]
+      ]
+    }
+  ],
+  "pins": [
+    {
+      "name": "vinp",
+      "direction": "input",
+      "net": "vinp",
+      "count": 1,
+      "bboxes": [
+        [
+          [
+            7.89375,
+            3.0875
+          ],
+          [
+            8.25,
+            3.3125
+          ]
+        ]
+      ]
+    },
+    {
+      "name": "vinm",
+      "direction": "input",
+      "net": "vinm",
+      "count": 1,
+      "bboxes": [
+        [
+          [
+            7.89375,
+            2.0875
+          ],
+          [
+            8.25,
+            2.3125
+          ]
+        ]
+      ]
+    },
+    {
+      "name": "out",
+      "direction": "output",
+      "net": "out",
+      "count": 1,
+      "bboxes": [
+        [
+          [
+            16.5,
+            3.3375
+          ],
+          [
+            16.85625,
+            3.5625
+          ]
+        ]
+      ]
+    },
+    {
+      "name": "vdd",
+      "direction": "inputOutput",
+      "net": "vdd",
+      "count": 1,
+      "bboxes": [
+        [
+          [
+            0.6375,
+            7.1875
+          ],
+          [
+            0.8625,
+            7.50625
+          ]
+        ]
+      ]
+    },
+    {
+      "name": "gnd",
+      "direction": "inputOutput",
+      "net": "gnd",
+      "count": 1,
+      "bboxes": [
+        [
+          [
+            0.6375,
+            -0.0625
+          ],
+          [
+            0.8625,
+            0.25625
+          ]
+        ]
+      ]
+    }
+  ],
+  "nets": [
+    {
+      "name": "out",
+      "sig_type": "signal",
+      "bits": 1,
+      "global": null
+    },
+    {
+      "name": "Z1",
+      "sig_type": "signal",
+      "bits": 1,
+      "global": null
+    },
+    {
+      "name": "Y2",
+      "sig_type": "signal",
+      "bits": 1,
+      "global": null
+    },
+    {
+      "name": "Y1",
+      "sig_type": "signal",
+      "bits": 1,
+      "global": null
+    },
+    {
+      "name": "X2",
+      "sig_type": "signal",
+      "bits": 1,
+      "global": null
+    },
+    {
+      "name": "X1",
+      "sig_type": "signal",
+      "bits": 1,
+      "global": null
+    },
+    {
+      "name": "tail",
+      "sig_type": "signal",
+      "bits": 1,
+      "global": null
+    },
+    {
+      "name": "vinm",
+      "sig_type": "signal",
+      "bits": 1,
+      "global": null
+    },
+    {
+      "name": "vinp",
+      "sig_type": "signal",
+      "bits": 1,
+      "global": null
+    },
+    {
+      "name": "vb_nc",
+      "sig_type": "signal",
+      "bits": 1,
+      "global": null
+    },
+    {
+      "name": "vb_pc",
+      "sig_type": "signal",
+      "bits": 1,
+      "global": null
+    },
+    {
+      "name": "vb_p",
+      "sig_type": "signal",
+      "bits": 1,
+      "global": null
+    },
+    {
+      "name": "vb_n",
+      "sig_type": "signal",
+      "bits": 1,
+      "global": null
+    },
+    {
+      "name": "gnd",
+      "sig_type": "signal",
+      "bits": 1,
+      "global": null
+    },
+    {
+      "name": "vdd",
+      "sig_type": "signal",
+      "bits": 1,
+      "global": null
+    }
+  ],
+  "bbox": [
+    [
+      0.6375,
+      -0.0625
+    ],
+    [
+      16.85625,
+      7.50625
+    ]
+  ]
+}

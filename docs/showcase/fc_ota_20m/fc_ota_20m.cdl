@@ -1,0 +1,25 @@
+* Generated natively from Cadence Virtuoso OA schematic by Virtuoso Harness
+* Source: vh_scratch_u3evxzn9/fc_ota_20m/schematic
+* OA Fingerprint: 1a2ad119961e0939
+
+.SUBCKT fc_ota_20m vinp vinm out vdd gnd
+    MNCASO out vb_nc Y2 gnd nch l=1u w=12.0u m=1 nf=6 ad=1.2e-12 as=1.5e-12 pd=13.2u ps=17.5u nrd=0.00833333 nrs=0.00833333
+    MNCASR Z1 vb_nc Y1 gnd nch l=1u w=12.0u m=1 nf=6 ad=1.2e-12 as=1.5e-12 pd=13.2u ps=17.5u nrd=0.00833333 nrs=0.00833333
+    MNINN X2 vinm tail gnd nch_lvt l=1u w=12.0u m=1 nf=6 ad=1.2e-12 as=1.5e-12 pd=13.2u ps=17.5u nrd=0.00833333 nrs=0.00833333
+    MNINP X1 vinp tail gnd nch_lvt l=1u w=12.0u m=1 nf=6 ad=1.2e-12 as=1.5e-12 pd=13.2u ps=17.5u nrd=0.00833333 nrs=0.00833333
+    MNMIRO Y2 Z1 gnd gnd nch_hvt l=1.2u w=16.0u m=1 nf=8 ad=1.6e-12 as=1.9e-12 pd=17.6u ps=21.9u nrd=0.00625 nrs=0.00625
+    MNMIRR Y1 Z1 gnd gnd nch_hvt l=1.2u w=16.0u m=1 nf=8 ad=1.6e-12 as=1.9e-12 pd=17.6u ps=21.9u nrd=0.00625 nrs=0.00625
+    MNTAIL tail vb_n gnd gnd nch l=600n w=16.0u m=1 nf=8 ad=1.6e-12 as=1.9e-12 pd=17.6u ps=21.9u nrd=0.00625 nrs=0.00625
+    MN_BP vb_p vb_n gnd gnd nch l=600n w=2u m=1 nf=1 ad=3.5e-13 as=3.5e-13 pd=4.35u ps=4.35u nrd=0.05 nrs=0.05
+    MN_BPC vb_pc vb_n gnd gnd nch l=600n w=2u m=1 nf=1 ad=3.5e-13 as=3.5e-13 pd=4.35u ps=4.35u nrd=0.05 nrs=0.05
+    MN_CASB vb_nc vb_nc gnd gnd nch_hvt l=1.8u w=1.5u m=1 nf=1 ad=2.625e-13 as=2.625e-13 pd=3.35u ps=3.35u nrd=0.0666667 nrs=0.0666667
+    MN_REF vb_n vb_n gnd gnd nch l=600n w=2u m=1 nf=1 ad=3.5e-13 as=3.5e-13 pd=4.35u ps=4.35u nrd=0.05 nrs=0.05
+    MPCASO out vb_pc X2 vdd pch l=1.2u w=28.0u m=1 nf=14 ad=2.8e-12 as=3.1e-12 pd=30.8u ps=35.1u nrd=0.00357143 nrs=0.00357143
+    MPCASR Z1 vb_pc X1 vdd pch l=1.2u w=28.0u m=1 nf=14 ad=2.8e-12 as=3.1e-12 pd=30.8u ps=35.1u nrd=0.00357143 nrs=0.00357143
+    MPTOPO X2 vb_p vdd vdd pch l=1.2u w=56.0u m=1 nf=28 ad=5.6e-12 as=5.9e-12 pd=61.6u ps=65.9u nrd=0.00178571 nrs=0.00178571
+    MPTOPR X1 vb_p vdd vdd pch l=1.2u w=56.0u m=1 nf=28 ad=5.6e-12 as=5.9e-12 pd=61.6u ps=65.9u nrd=0.00178571 nrs=0.00178571
+    MP_BNC vb_nc vb_p vdd vdd pch l=1.2u w=8u m=1 nf=4 ad=8e-13 as=1.1e-12 pd=8.8u ps=13.1u nrd=0.0125 nrs=0.0125
+    MP_CASB vb_pc vb_pc vdd vdd pch l=1.7u w=1.5u m=1 nf=1 ad=2.625e-13 as=2.625e-13 pd=3.35u ps=3.35u nrd=0.0666667 nrs=0.0666667
+    MP_REF vb_p vb_p vdd vdd pch l=1.2u w=8u m=1 nf=4 ad=8e-13 as=1.1e-12 pd=8.8u ps=13.1u nrd=0.0125 nrs=0.0125
+    RBIAS vdd vb_n rppolywo l=100.0000u w=1u m=1
+.ENDS fc_ota_20m

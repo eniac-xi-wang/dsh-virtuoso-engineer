@@ -1,0 +1,661 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Virtuoso Harness — AI-Native Runtime & Live Stage for Cadence Virtuoso</title>
+  <meta name="description" content="Bridge AI coding agents and analog IC designers directly to real Cadence Virtuoso OpenAccess schematics, Spectre simulation, and foundry 65nm layouts with Scratch-first isolation and zero-restart human takeover." />
+  <meta property="og:title" content="Virtuoso Harness — Give Coding Agents Real Silicon Hands" />
+  <meta property="og:description" content="AI-Native Runtime, CLI & Real-Time Live Stage for Cadence Virtuoso, Spectre & KLayout. Verified end-to-end on TSMC 65nm." />
+  <meta property="og:image" content="./assets/teaser.jpg" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Space+Grotesk:wght@600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div class="wafer-grid-bg" aria-hidden="true"></div>
+
+  <!-- ======================================================================
+       Sticky Navigation
+       ====================================================================== -->
+  <header class="navbar">
+    <div class="container nav-inner">
+      <a class="brand" href="#top">
+        <span class="brand-mark" aria-hidden="true">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none">
+            <rect x="3" y="3" width="18" height="18" rx="3" stroke="#38bdf8" stroke-width="1.8" />
+            <path d="M8 7v10M12 9v6M16 7v10M12 12h4" stroke="#10b981" stroke-width="1.8" stroke-linecap="round" />
+            <circle cx="8" cy="12" r="1.5" fill="#f59e0b" />
+          </svg>
+        </span>
+        <span>Virtuoso Harness</span>
+        <span class="brand-pill">TSMC 65nm Verified</span>
+      </a>
+
+      <nav class="nav-links" aria-label="Primary">
+        <a href="#showcase">65nm Showcase</a>
+        <a href="#innovations">Architecture</a>
+        <a href="#cli">CLI Explorer</a>
+        <a href="#quickstart">Quick Start</a>
+      </nav>
+
+      <div class="nav-actions">
+        <a class="btn btn-secondary btn-sm" href="https://github.com/eniac-xi-wang/dsh-virtuoso-engineer" target="_blank" rel="noopener">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <path d="M12 2C6.48 2 2 6.58 2 12.26c0 4.53 2.87 8.37 6.84 9.73.5.09.68-.22.68-.49 0-.24-.01-.88-.01-1.72-2.78.62-3.37-1.37-3.37-1.37-.45-1.18-1.11-1.5-1.11-1.5-.91-.64.07-.63.07-.63 1 .07 1.53 1.06 1.53 1.06.89 1.57 2.34 1.12 2.91.86.09-.66.35-1.12.63-1.37-2.22-.26-4.56-1.14-4.56-5.07 0-1.12.39-2.03 1.03-2.75-.1-.26-.45-1.3.1-2.71 0 0 .84-.28 2.75 1.05a9.35 9.35 0 0 1 5 0c1.91-1.33 2.75-1.05 2.75-1.05.55 1.41.2 2.45.1 2.71.64.72 1.03 1.63 1.03 2.75 0 3.94-2.34 4.81-4.57 5.06.36.32.68.94.68 1.9 0 1.37-.01 2.48-.01 2.82 0 .27.18.59.69.49A10.26 10.26 0 0 0 22 12.26C22 6.58 17.52 2 12 2Z" />
+          </svg>
+          GitHub
+        </a>
+        <a class="btn btn-primary btn-sm" href="#quickstart">Quick Start</a>
+      </div>
+    </div>
+  </header>
+
+  <main id="top">
+    <!-- ====================================================================
+         Hero — Split Silicon Workbench
+         ==================================================================== -->
+    <section class="hero">
+      <div class="container hero-grid">
+        <div>
+          <div class="eyebrow">
+            <span class="pulse-dot"></span>
+            AI-Native Runtime · Cadence Virtuoso IC618 · Spectre · KLayout
+          </div>
+
+          <h1>Give Coding Agents <span class="accent-text">Real Silicon Hands.</span></h1>
+
+          <p class="hero-sub">
+            Connect AI agents and analog IC designers directly to live <strong>OpenAccess schematics</strong>,
+            <strong>Spectre simulation</strong>, and <strong>foundry-grade 65nm layouts</strong>—with
+            Scratch-first sandbox isolation, 100% netlist parity, and zero-restart human takeover.
+          </p>
+
+          <div class="hero-ctas">
+            <a class="btn btn-primary" href="#showcase">Explore Live 65nm Chip</a>
+            <a class="btn btn-secondary" href="https://github.com/eniac-xi-wang/dsh-virtuoso-engineer" target="_blank" rel="noopener">View Repository</a>
+          </div>
+
+          <div class="install-box">
+            <div class="install-tabs">
+              <div class="install-tab-group">
+                <button type="button" class="install-tab active" data-install="desktop">Desktop Studio</button>
+                <button type="button" class="install-tab" data-install="cli">CLI (pip)</button>
+                <button type="button" class="install-tab" data-install="skill">Agent Skill</button>
+              </div>
+              <span id="installNote" class="mono" style="font-size:0.66rem;color:var(--text-3)"></span>
+            </div>
+            <div class="install-body">
+              <div class="install-cmd">
+                <span id="installPromptSym" class="prompt-sym">AI ›</span><span id="installCmdText"></span>
+              </div>
+              <button id="installCopyBtn" type="button" class="copy-btn">Copy</button>
+            </div>
+          </div>
+
+          <div class="trust-strip">
+            <span class="trust-item">Zero Source Library Mutation</span>
+            <span class="trust-item">Native OA → Spectre Netlist</span>
+            <span class="trust-item">Local / SSH / Windows VMware</span>
+            <span class="trust-item">MIT License</span>
+          </div>
+        </div>
+
+        <!-- Right: Live Stage Interactive Simulator Window -->
+        <div id="heroStageWindow" class="stage-window">
+          <div class="stage-chrome">
+            <div class="chrome-left">
+              <div class="traffic-lights"><span class="tl r"></span><span class="tl y"></span><span class="tl g"></span></div>
+              <div class="chrome-title">Live Stage <span>/ vh_scratch_u3evxzn9 / fc_ota_20m</span></div>
+            </div>
+            <button id="controlModeBtn" type="button" class="control-toggle" title="Toggle Agent vs Human control mode">
+              <span class="control-dot"></span>
+              <span id="controlModeLabel">AGENT RUNNING · SCRATCH SAFE</span>
+            </button>
+          </div>
+
+          <div class="stage-tabs">
+            <button type="button" class="stage-tab active" data-stage-tab="layout">65nm Layout (Live GDS)</button>
+            <button type="button" class="stage-tab" data-stage-tab="scope">Bode &amp; Tran Scope</button>
+            <button type="button" class="stage-tab" data-stage-tab="schematic">OA Schematic</button>
+            <button type="button" class="stage-tab" data-stage-tab="virtuoso">Virtuoso IC618 Live</button>
+          </div>
+
+          <div class="stage-viewport">
+            <!-- Panel 1: Interactive 5,325-Rect GDS Canvas -->
+            <div class="stage-panel active" data-stage-panel="layout">
+              <div class="stage-canvas-wrap">
+                <canvas id="heroLayoutCanvas"></canvas>
+                <div class="stage-overlay-badge">fc_ota_20m.gds · 49.6 × 47.6 µm · 5,325 shapes</div>
+                <div class="stage-overlay-badge right" style="color:var(--active)">73/73 pts · 0 shorts · 0 opens</div>
+              </div>
+              <div class="stage-toolbar">
+                <div class="mini-pills">
+                  <button id="heroToggle3d" type="button" class="mini-pill amber">Explode 3D Stack</button>
+                  <button type="button" class="mini-pill active" data-hero-layer="M3">M3</button>
+                  <button type="button" class="mini-pill active" data-hero-layer="M2">M2</button>
+                  <button type="button" class="mini-pill active" data-hero-layer="M1">M1</button>
+                  <button type="button" class="mini-pill active" data-hero-layer="PO,RPO">PO</button>
+                  <button type="button" class="mini-pill active" data-hero-layer="OD">OD</button>
+                  <button type="button" class="mini-pill active" data-hero-layer="NW">NW</button>
+                  <button id="heroResetView" type="button" class="mini-pill">Reset</button>
+                </div>
+                <span id="heroCoordReadout">Drag to pan · Scroll to zoom</span>
+              </div>
+            </div>
+
+            <!-- Panel 2: Interactive Bode & Transient Oscilloscope -->
+            <div class="stage-panel" data-stage-panel="scope">
+              <div class="stage-canvas-wrap">
+                <canvas id="heroScopeCanvas"></canvas>
+              </div>
+              <div class="stage-toolbar">
+                <div class="mini-pills">
+                  <button type="button" class="mini-pill active" data-hero-scope="bode">AC Bode</button>
+                  <button type="button" class="mini-pill" data-hero-scope="tran">Transient Step</button>
+                </div>
+                <span id="heroScopeReadout">Hover to measure</span>
+              </div>
+            </div>
+
+            <!-- Panel 3: OA Schematic (Vector Dark + Real IC618 GUI toggle) -->
+            <div class="stage-panel" data-stage-panel="schematic">
+              <div class="stage-img-wrap" data-zoomable>
+                <img id="heroSchImg" src="./assets/schematic_dark.png" alt="fc_ota_20m OA Schematic" data-caption="fc_ota_20m — Orthogonal-Routed OA Schematic (19 devices, 15 nets, 5 pins)" />
+                <div class="stage-overlay-badge">Click to expand · 19/19 Netlist Parity ✓</div>
+              </div>
+              <div class="stage-toolbar">
+                <div class="mini-pills">
+                  <button type="button" class="mini-pill active" data-hero-sch="dark">Vector Dark Render</button>
+                  <button type="button" class="mini-pill" data-hero-sch="gui">Cadence IC618 GUI</button>
+                </div>
+                <span>oa_hash: 1a2ad119961e0939</span>
+              </div>
+            </div>
+
+            <!-- Panel 4: Real Fullscreen Cadence Virtuoso IC618 Layout Capture -->
+            <div class="stage-panel" data-stage-panel="virtuoso">
+              <div class="stage-img-wrap" data-zoomable>
+                <img src="./assets/layout_virtuoso_gui.png" alt="Real Cadence Virtuoso IC618 Layout Window" data-caption="Live Cadence Virtuoso IC618 Layout Suite (1440×900 VNC capture) — fc_ota_20m on TSMC 65nm" />
+                <div class="stage-overlay-badge">Real Cadence Virtuoso IC618 · Live Xtigervnc Capture</div>
+              </div>
+              <div class="stage-toolbar">
+                <span>tsmcN65 · 23 Multi-Finger PCells · 2×2 Common-Centroid PMOS + ABBA LVT Input Pair</span>
+                <span>Click to zoom</span>
+              </div>
+            </div>
+
+            <div class="handoff-banner">⚡ Human Takeover Active — Cadence bindkeys &amp; mouse forwarded live with zero restart</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ====================================================================
+         Section 2: End-to-End 65nm Silicon Showcase (fc_ota_20m)
+         ==================================================================== -->
+    <section id="showcase" class="section">
+      <div class="container">
+        <div class="section-header">
+          <div class="section-kicker">Verified End-to-End Silicon Proof</div>
+          <h2 class="section-title">TSMC 65nm Multi-V<sub>t</sub> Folded-Cascode OTA — Designed, Verified &amp; Drawn by Virtuoso Harness</h2>
+          <p class="section-desc">
+            Every figure, polygon, and waveform below is exported directly from a real isolated project
+            (<code class="mono">fc_ota_20m</code>) built end-to-end with <code class="mono">vh</code> on TSMC 65nm
+            (1.2 V supply, 2 pF load, self-biased 19-device OTA, zero external ideal bias sources).
+          </p>
+        </div>
+
+        <!-- 6 KPI Cards -->
+        <div class="kpi-strip">
+          <div class="kpi-card" style="--kpi-accent: var(--m1)">
+            <div class="kpi-label">Unity-Gain BW</div>
+            <div class="kpi-value">42.83 MHz</div>
+            <div class="kpi-sub">Min 15-PVT: 33.16 MHz</div>
+          </div>
+          <div class="kpi-card" style="--kpi-accent: var(--active)">
+            <div class="kpi-label">DC Open-Loop Gain</div>
+            <div class="kpi-value">63.02 dB</div>
+            <div class="kpi-sub">MC: 62.84 ± 0.58 dB</div>
+          </div>
+          <div class="kpi-card" style="--kpi-accent: var(--poly)">
+            <div class="kpi-label">Phase Margin</div>
+            <div class="kpi-value">68.47°</div>
+            <div class="kpi-sub">Cpk 9.26 · Min 66.1°</div>
+          </div>
+          <div class="kpi-card" style="--kpi-accent: var(--m2)">
+            <div class="kpi-label">10–90% Slew / Settling</div>
+            <div class="kpi-value">+26.3 / −28.1</div>
+            <div class="kpi-sub">V/µs · ts,1% = 19.05 ns</div>
+          </div>
+          <div class="kpi-card" style="--kpi-accent: var(--active)">
+            <div class="kpi-label">50-Run MC Yield</div>
+            <div class="kpi-value">100.0%</div>
+            <div class="kpi-sub">50/50 · 218.5 µW nom</div>
+          </div>
+          <div class="kpi-card" style="--kpi-accent: var(--m3)">
+            <div class="kpi-label">65nm Compact Die</div>
+            <div class="kpi-value">2,361 µm²</div>
+            <div class="kpi-sub">49.6 × 47.6 µm · 0 S/O</div>
+          </div>
+        </div>
+
+        <!-- Interactive 5-Tab Engineering Dashboard -->
+        <div class="dash-shell">
+          <div class="dash-nav">
+            <div class="dash-tabs">
+              <button type="button" class="dash-tab active" data-dash-tab="gds">01 · Interactive 2D/3D GDS</button>
+              <button type="button" class="dash-tab" data-dash-tab="scope">02 · Bode, Tran &amp; Monte Carlo</button>
+              <button type="button" class="dash-tab" data-dash-tab="pvt">03 · 15-Corner PVT Matrix</button>
+              <button type="button" class="dash-tab" data-dash-tab="op">04 · 18-MOSFET OP Audit</button>
+              <button type="button" class="dash-tab" data-dash-tab="verify">05 · OA Netlist &amp; DRC/LVS</button>
+            </div>
+            <div class="oa-hash-pill">OA Single Source of Truth · <strong>1a2ad119961e0939</strong></div>
+          </div>
+
+          <div class="dash-body">
+            <!-- Dash Tab 1: Full Interactive 2D/3D GDS Metal Stack -->
+            <div class="dash-panel active" data-dash-panel="gds">
+              <div class="gds-explorer-grid">
+                <div class="gds-canvas-stage">
+                  <canvas id="fullLayoutCanvas"></canvas>
+                  <div class="stage-overlay-badge">Real GDS Polygons · tsmcN65 · 12 Foundry Layers</div>
+                  <div id="fullCoordReadout" class="stage-overlay-badge right">2D Planar · Drag to pan · Scroll to zoom</div>
+                </div>
+
+                <aside class="gds-sidebar">
+                  <div>
+                    <div class="sidebar-group-title"><span>Projection Mode</span></div>
+                    <div class="mode-segmented">
+                      <button id="btnMode2d" type="button" class="seg-btn active">2D Planar</button>
+                      <button id="btnMode3d" type="button" class="seg-btn">3D Metal Stack</button>
+                    </div>
+                  </div>
+
+                  <div class="slider-row">
+                    <div style="display:flex;justify-content:space-between"><span>Z-Layer Explosion</span><strong id="explodeVal" style="color:var(--m1)">72%</strong></div>
+                    <input id="explodeSlider" type="range" min="0.1" max="1.25" step="0.02" value="0.72" />
+                  </div>
+
+                  <div class="slider-row">
+                    <div style="display:flex;justify-content:space-between"><span>3D Orbit Angle</span><span style="color:var(--text-3)">or drag canvas</span></div>
+                    <input id="yawSlider" type="range" min="-1.55" max="1.55" step="0.02" value="-0.58" />
+                  </div>
+
+                  <div>
+                    <div class="sidebar-group-title">
+                      <span>Foundry Layers (12)</span>
+                      <span style="display:flex;gap:4px">
+                        <button id="btnAllLayers" type="button" class="mini-pill">All</button>
+                        <button id="btnMetalsOnly" type="button" class="mini-pill">M1–M3</button>
+                        <button id="btnFullReset" type="button" class="mini-pill">Reset</button>
+                      </span>
+                    </div>
+                    <div id="fullLayerList" class="layer-list"></div>
+                  </div>
+
+                  <div class="die-facts">
+                    <div><span>Floorplan</span><strong>2×2 CC PMOS + ABBA LVT</strong></div>
+                    <div><span>PCell Instances</span><strong>23 Multi-Finger + 4-Seg R</strong></div>
+                    <div><span>Guard Taps</span><strong>M1_NW + M1_SUB Rails</strong></div>
+                    <div><span>73-Pt Connectivity</span><strong style="color:var(--active)">0 Opens · 0 Shorts</strong></div>
+                  </div>
+                </aside>
+              </div>
+            </div>
+
+            <!-- Dash Tab 2: Interactive Bode, Transient & MC -->
+            <div class="dash-panel" data-dash-panel="scope">
+              <div class="scope-grid">
+                <div class="scope-card">
+                  <div class="scope-head">
+                    <strong>AC Open-Loop Bode (1 Hz – 1 GHz)</strong>
+                    <span id="fullBodeReadout" class="scope-readout">DC +63.02 dB · UGBW 42.83 MHz · PM 68.47°</span>
+                  </div>
+                  <div class="scope-canvas-box"><canvas id="fullBodeCanvas"></canvas></div>
+                </div>
+                <div class="scope-card">
+                  <div class="scope-head">
+                    <strong>2-Cycle Unity-Gain Step (0.45 ↔ 0.75 V)</strong>
+                    <span id="fullTranReadout" class="scope-readout">4 Edges · SR +26.32 / -28.06 V/µs · ts,1% 19.05 ns</span>
+                  </div>
+                  <div class="scope-canvas-box"><canvas id="fullTranCanvas"></canvas></div>
+                </div>
+              </div>
+
+              <div class="table-scroll" style="margin-bottom:18px">
+                <table class="data-table">
+                  <thead>
+                    <tr>
+                      <th>Edge</th><th>Direction</th><th>Plateau Swing</th><th>t<sub>10–90%</sub></th><th>Slew Rate (10–90%)</th><th>Overshoot</th><th>1% Settling</th>
+                    </tr>
+                  </thead>
+                  <tbody id="tranEdgeTbody"></tbody>
+                </table>
+              </div>
+
+              <div class="mc-row">
+                <div id="mcCardsGrid" class="mc-cards"></div>
+                <div class="mc-hist-box" data-zoomable>
+                  <img src="./assets/mc_hist.png" alt="50-Run Monte Carlo Histogram" data-caption="vh sim mc — 50-Sample Process + Mismatch Monte Carlo (100% Yield, Cpk 3.22–9.26)" />
+                </div>
+              </div>
+            </div>
+
+            <!-- Dash Tab 3: 15-Corner PVT Matrix -->
+            <div class="dash-panel" data-dash-panel="pvt">
+              <div class="table-controls">
+                <div class="mini-pills">
+                  <button type="button" class="mini-pill active" data-pvt-filter="ALL">All 15 Corners</button>
+                  <button type="button" class="mini-pill" data-pvt-filter="TT">TT</button>
+                  <button type="button" class="mini-pill" data-pvt-filter="FF">FF</button>
+                  <button type="button" class="mini-pill" data-pvt-filter="SS">SS</button>
+                  <button type="button" class="mini-pill" data-pvt-filter="SF">SF</button>
+                  <button type="button" class="mini-pill" data-pvt-filter="FS">FS</button>
+                </div>
+                <span class="mono" style="font-size:0.73rem;color:var(--active)">15/15 Corners 100% Saturated · Worst GBW = 33.16 MHz (&gt; 20 MHz Spec)</span>
+              </div>
+              <div class="table-scroll">
+                <table class="data-table">
+                  <thead>
+                    <tr>
+                      <th>Corner</th><th>Temp</th><th>Av0</th><th>GBW</th><th>PM</th><th>IDD (Power)</th><th>Min Vds−Vdsat Headroom</th><th>MOS Audit</th><th>Tightest Device</th>
+                    </tr>
+                  </thead>
+                  <tbody id="pvtTbody"></tbody>
+                </table>
+              </div>
+            </div>
+
+            <!-- Dash Tab 4: 18-MOSFET OP Audit -->
+            <div class="dash-panel" data-dash-panel="op">
+              <div class="table-controls">
+                <div class="mini-pills">
+                  <span class="status-pill pass">VCM = 0.60 V · 18/18 SAT · Min +119.1 mV</span>
+                  <span class="status-pill pass">VCM = 0.45 V · 18/18 SAT · Min +53.2 mV</span>
+                  <span class="status-pill pass">VCM = 0.75 V · 18/18 SAT · Min +29.4 mV</span>
+                </div>
+                <input id="opSearchInput" type="search" placeholder="Filter instance (e.g. MPCAS, MNIN)..." class="mono"
+                  style="background:#070a10;border:1px solid var(--border-mid);border-radius:7px;padding:6px 11px;color:var(--text-0);font-size:0.74rem;min-width:240px" />
+              </div>
+              <div class="table-scroll">
+                <table class="data-table">
+                  <thead>
+                    <tr>
+                      <th>Instance</th><th>Region</th><th>|I<sub>ds</sub>|</th><th>|V<sub>ds</sub>|</th><th>|V<sub>dsat</sub>|</th><th>Headroom (V<sub>ds</sub>−V<sub>dsat</sub>)</th><th>g<sub>m</sub>/I<sub>d</sub></th><th>Intrinsic Gain (g<sub>m</sub>r<sub>o</sub>)</th>
+                    </tr>
+                  </thead>
+                  <tbody id="opTbody"></tbody>
+                </table>
+              </div>
+            </div>
+
+            <!-- Dash Tab 5: OA Netlist & Verification -->
+            <div class="dash-panel" data-dash-panel="verify">
+              <div class="verify-grid">
+                <div class="code-panel">
+                  <div class="code-panel-head">
+                    <span>fc_ota_20m.scs — Exported Natively from OpenAccess Schematic</span>
+                    <button id="copyNetlistBtn" type="button" class="copy-btn">Copy</button>
+                  </div>
+                  <pre id="oaNetlistCode"></pre>
+                </div>
+
+                <div class="audit-stack">
+                  <div class="audit-box">
+                    <h4><span>OA ↔ Spectre Netlist Parity</span><span class="status-pill pass">CONSISTENT</span></h4>
+                    <div class="audit-kv">
+                      <div>Matched Instances: <strong>19 / 19</strong></div>
+                      <div>Model Mismatches: <strong>0</strong></div>
+                      <div>Terminal Net Diffs: <strong>0</strong></div>
+                      <div>Param Diffs: <strong>0</strong></div>
+                    </div>
+                  </div>
+
+                  <div class="audit-box">
+                    <h4><span>Pre-Signoff Techfile DRC</span><span class="status-pill pass">42 / 43 CLEAN</span></h4>
+                    <div class="audit-kv">
+                      <div>Rules Checked: <strong>43 (tsmcN65)</strong></div>
+                      <div>Custom Routing DRC: <strong>0</strong></div>
+                      <div>M1/M2/M3/VIA/NW: <strong>0 violations</strong></div>
+                      <div>Foundry RPO Waivable: <strong>40 (internal)</strong></div>
+                    </div>
+                  </div>
+
+                  <div class="audit-box">
+                    <h4><span>Pre-Signoff LVS &amp; 73-Pt GDS Trace</span><span class="status-pill pass">PRECHECK_MATCH</span></h4>
+                    <div class="audit-kv">
+                      <div>Extracted Clusters: <strong>15 / 15 nets</strong></div>
+                      <div>Points Audited: <strong>73 (68 taps + 5 pins)</strong></div>
+                      <div>Shorts / Opens: <strong>0 / 0</strong></div>
+                      <div>Pin Parity: <strong>5 / 5 exact</strong></div>
+                    </div>
+                  </div>
+
+                  <div class="disclaimer-note">
+                    <strong>Verification Scope Disclosure:</strong> Geometric DRC and connectivity LVS are executed via
+                    OA Techfile rules + KLayout Region/LayoutToNetlist (plus exportable Calibre/Assura/PVS runset generation).
+                    Because the demo node has no foundry Calibre/PEX license, results reflect pre-signoff verification without post-layout PEX parasitic back-annotation.
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ====================================================================
+         Section 3: Core Innovations Bento Grid
+         ==================================================================== -->
+    <section id="innovations" class="section">
+      <div class="container">
+        <div class="section-header">
+          <div class="section-kicker">Architecture &amp; Core Innovations</div>
+          <h2 class="section-title">Why a Runtime Harness—Not Just Another SKILL Prompt Wrapper</h2>
+          <p class="section-desc">
+            Prompt-only EDA wrappers let agents mutate production libraries blindly and guess simulation outcomes.
+            Virtuoso Harness enforces hard runtime invariants across OpenAccess, Spectre, and the live X11 canvas.
+          </p>
+        </div>
+
+        <div class="bento-grid">
+          <!-- Card 1: Scratch-First Isolation + Multi-Branch -->
+          <div class="bento-card span-7">
+            <span class="bento-tag">01 · Hard Safety Invariant</span>
+            <h3>Scratch-First OA Isolation &amp; Git-Like Multi-Branch Exploration</h3>
+            <p>
+              Every edit runs inside an ephemeral Scratch OpenAccess library—never touching your source PDK or design library.
+              Branch candidate topologies in parallel, compare parameter &amp; topology diffs without mutating live views,
+              rollback in one command, or commit selectively once verified.
+            </p>
+            <div class="branch-demo">
+              <div class="branch-pills">
+                <button type="button" class="branch-pill active" data-branch="multi_vt">branch/multi_vt (winner)</button>
+                <button type="button" class="branch-pill" data-branch="main">main (golden_v1)</button>
+                <button type="button" class="branch-pill" data-branch="high_gbw">branch/low_power</button>
+              </div>
+              <div id="branchDiffBox" class="branch-diff"></div>
+            </div>
+          </div>
+
+          <!-- Card 2: Live Stage + Zero-Restart Takeover -->
+          <div class="bento-card span-5">
+            <span class="bento-tag">02 · Real-Time Co-Design</span>
+            <h3>Live Stage &amp; Zero-Restart Human Takeover</h3>
+            <p>
+              Watch AI place PCells, route buses, and probe waveforms inside a real Virtuoso Xtigervnc session embedded right next to chat.
+              Need to nudge a guard ring by hand? Click <strong>Take Control</strong>—mouse clicks and native Cadence bindkeys
+              (<code class="mono">f</code>, <code class="mono">m</code>, <code class="mono">w</code>, <code class="mono">Shift+F</code>)
+              stream straight into Virtuoso without restarting the daemon.
+            </p>
+            <div style="margin-top:auto;border-radius:10px;overflow:hidden;border:1px solid var(--border-subtle);cursor:zoom-in" data-zoomable>
+              <img src="./assets/teaser.jpg" alt="Virtuoso Harness Live Stage Overview" data-caption="Virtuoso Harness — AI-Native Runtime & Real-Time Live Stage" style="width:100%;display:block" />
+            </div>
+          </div>
+
+          <!-- Card 3: 5-Stage OA Single Source of Truth Pipeline -->
+          <div class="bento-card span-12">
+            <span class="bento-tag">03 · Closed-Loop Verification</span>
+            <h3>OpenAccess Single Source of Truth — From Schematic Patch to Pre-Signoff GDS</h3>
+            <p>Click any stage below to inspect the exact command and structured JSON contract enforced across the design loop.</p>
+            <div id="pipelineSteps" class="pipeline-steps"></div>
+            <div class="pipe-detail">
+              <div>
+                <h4 id="pipeDetailTitle" style="margin:0 0 6px;font-family:var(--font-display);font-size:1rem"></h4>
+                <p id="pipeDetailDesc" style="margin:0;font-size:0.86rem;color:var(--text-2)"></p>
+              </div>
+              <pre id="pipeDetailCode"></pre>
+            </div>
+          </div>
+
+          <!-- Card 4: Multi-Project + Cross-Platform -->
+          <div class="bento-card span-6">
+            <span class="bento-tag">04 · Multi-Project Workspaces</span>
+            <h3>Isolated Project Sandboxes on Shared EDA Servers</h3>
+            <p>
+              Spin up clean named workspaces (<code class="mono">vh ws new &lt;project&gt; --tech tsmcN65</code>) so multiple analog
+              blocks, testbenches, and Scratch libraries coexist on one workstation without polluting each other's diffs or snapshots.
+            </p>
+          </div>
+
+          <!-- Card 5: Zero-CLI Desktop + Universal Agent Skill -->
+          <div class="bento-card span-6">
+            <span class="bento-tag">05 · Universal Agent Interface</span>
+            <h3>Zero-CLI Desktop Studio or Any Coding Agent</h3>
+            <p>
+              Analog engineers can work visually inside DeepSeek Harness Desktop (macOS, Linux, Windows—even over a local VMware EDA VM),
+              while power users plug the exact same 9-command <code class="mono">vh</code> CLI &amp; <code class="mono">SKILL.md</code> into Claude Code, Codex, or Cursor.
+            </p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ====================================================================
+         Section 4: Interactive 9-Command CLI Explorer
+         ==================================================================== -->
+    <section id="cli" class="section">
+      <div class="container">
+        <div class="section-header">
+          <div class="section-kicker">Structured Agent Protocol</div>
+          <h2 class="section-title">9 Deterministic Command Groups. Every Response Machine-Verifiable JSON.</h2>
+          <p class="section-desc">
+            No screen-scraping brittle GUI coordinates or guessing log files. Every <code class="mono">vh</code> command
+            returns a clean JSON envelope with verified readbacks, OA hashes, and artifact paths.
+          </p>
+        </div>
+
+        <div class="cli-explorer">
+          <div id="cliRail" class="cli-rail"></div>
+          <div class="cli-terminal">
+            <div class="cli-term-head">
+              <div>
+                <h3 id="cliTitle"></h3>
+                <p id="cliDesc"></p>
+              </div>
+              <button id="cliCopyBtn" type="button" class="copy-btn">Copy Command</button>
+            </div>
+            <div class="cli-cmd-line"><code id="cliCmd"></code></div>
+            <pre id="cliOut" class="cli-output"></pre>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ====================================================================
+         Section 5: 3-Path Quick Start
+         ==================================================================== -->
+    <section id="quickstart" class="section">
+      <div class="container">
+        <div class="section-header">
+          <div class="section-kicker">Get Running in 3 Minutes</div>
+          <h2 class="section-title">Choose Your Workflow</h2>
+          <p class="section-desc">
+            Works identically against a local Linux Cadence workstation, a remote SSH server, or a Windows VMware/VirtualBox EDA VM.
+          </p>
+        </div>
+
+        <div class="qs-grid">
+          <div class="qs-card featured">
+            <span class="bento-tag" style="color:var(--active)">Recommended · Zero-CLI</span>
+            <h3 style="margin:0;font-family:var(--font-display)">DeepSeek Harness Desktop</h3>
+            <div class="qs-step"><span class="qs-num">1</span><span>Clone <code class="mono">dsh-virtuoso-engineer</code> anywhere on macOS, Linux, or Windows.</span></div>
+            <div class="qs-step"><span class="qs-num">2</span><span>Tell the Desktop assistant to install <code class="mono">dsh-plugin</code>—bundled pure-Python runtime included.</span></div>
+            <div class="qs-step"><span class="qs-num">3</span><span>Switch preset to <strong>Virtuoso Engineer</strong> and open the Live Stage view.</span></div>
+            <div class="qs-snippet">Install the local plugin bundle at /path/to/dsh-virtuoso-engineer/dsh-plugin into my desktop profile.</div>
+          </div>
+
+          <div class="qs-card">
+            <span class="bento-tag">Power Users &amp; Automation</span>
+            <h3 style="margin:0;font-family:var(--font-display)">Standalone <code class="mono">vh</code> CLI</h3>
+            <div class="qs-step"><span class="qs-num">1</span><span>Install editable package on Python 3.11+ (zero heavy system deps).</span></div>
+            <div class="qs-step"><span class="qs-num">2</span><span>Bind your local or SSH EDA node with <code class="mono">vh connect</code>.</span></div>
+            <div class="qs-step"><span class="qs-num">3</span><span>Fork an isolated workspace and launch automated design loops.</span></div>
+            <div class="qs-snippet">pip install -e . &amp;&amp; vh connect eda-host --display gui &amp;&amp; vh ws new ota_65n --tech tsmcN65</div>
+          </div>
+
+          <div class="qs-card">
+            <span class="bento-tag">Claude Code · Codex · Cursor</span>
+            <h3 style="margin:0;font-family:var(--font-display)">Portable Agent Skills</h3>
+            <div class="qs-step"><span class="qs-num">1</span><span>Copy <code class="mono">dsh-plugin/skills/*</code> into your coding agent's skills directory.</span></div>
+            <div class="qs-step"><span class="qs-num">2</span><span>Give your agent a plain-English analog circuit specification.</span></div>
+            <div class="qs-step"><span class="qs-num">3</span><span>Review live Bode plots, OP scorecards, and GDS diffs before committing.</span></div>
+            <div class="qs-snippet">cp -r dsh-plugin/skills/virtuoso-* ~/.claude/skills/</div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- ======================================================================
+       Footer & Citation
+       ====================================================================== -->
+  <footer class="footer">
+    <div class="container footer-grid">
+      <div style="max-width:460px">
+        <div class="brand" style="margin-bottom:10px">
+          <span class="brand-mark" aria-hidden="true">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none">
+              <rect x="3" y="3" width="18" height="18" rx="3" stroke="#38bdf8" stroke-width="1.8" />
+              <path d="M8 7v10M12 9v6M16 7v10M12 12h4" stroke="#10b981" stroke-width="1.8" stroke-linecap="round" />
+            </svg>
+          </span>
+          <span>Virtuoso Harness</span>
+        </div>
+        <p style="font-size:0.84rem;color:var(--text-2);margin:0 0 14px">
+          Open-source AI-native runtime, CLI, and Live Stage for Cadence Virtuoso, Spectre, and KLayout.
+          Released under the MIT License. Cadence, Virtuoso, and Spectre are trademarks of Cadence Design Systems, Inc.
+        </p>
+        <div style="display:flex;gap:14px;font-family:var(--font-mono);font-size:0.76rem;color:var(--m1)">
+          <a href="https://github.com/eniac-xi-wang/dsh-virtuoso-engineer" target="_blank" rel="noopener">GitHub Repository</a>
+          <a href="https://github.com/eniac-xi-wang/dsh-virtuoso-engineer/blob/main/README.md" target="_blank" rel="noopener">Documentation</a>
+          <a href="https://github.com/eniac-xi-wang/dsh-virtuoso-engineer/blob/main/LICENSE" target="_blank" rel="noopener">MIT License</a>
+        </div>
+      </div>
+
+      <div class="bibtex-box">
+        <div style="display:flex;justify-content:space-between;align-items:center">
+          <span class="mono" style="font-size:0.72rem;color:var(--text-1)">Cite this project (BibTeX)</span>
+          <button id="copyBibtexBtn" type="button" class="copy-btn">Copy</button>
+        </div>
+        <pre id="bibtexPre">@software{virtuoso_harness_2026,
+  title  = {Virtuoso Harness: AI-Native Runtime and Real-Time Live Stage for Cadence Virtuoso},
+  author = {Wang, Qinian},
+  year   = {2026},
+  url    = {https://github.com/eniac-xi-wang/dsh-virtuoso-engineer}
+}</pre>
+      </div>
+    </div>
+  </footer>
+
+  <!-- Zoom Lightbox -->
+  <div id="lightbox" class="lightbox" role="dialog" aria-modal="true" aria-label="Image preview">
+    <img id="lightboxImg" src="" alt="Expanded view" />
+    <div id="lightboxCap" class="lightbox-caption"></div>
+  </div>
+
+  <script type="module" src="./js/main.js"></script>
+</body>
+</html>
