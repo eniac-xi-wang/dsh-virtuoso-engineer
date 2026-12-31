@@ -18,28 +18,28 @@
     "layout_pcell_instances": 26,
     "oa_fingerprint": "1a2ad119961e0939",
     "workspace_project": "fc_ota_20m",
-    "snapshot": "golden_v4",
-    "layout_revision": "v4_2d_cross_quad",
+    "snapshot": "golden_v5",
+    "layout_revision": "v5_double_guard_ring_cross_quad",
     "layout_features": [
-      "True 2D 2\u00d72 Cross-Quad input differential pair (MNINP/MNINN: A B / B A, outer-only foundry dummy poly) inside a dedicated 360\u00b0 M1_SUB isolation chamber with 1:1 equal-length cross-coupled vinp/vinm (4.10 \u00b5m) & X1/X2 (4.80 \u00b5m) routing",
-      "Common-centroid AB | [Quad] | BA active NMOS current mirror load (MNMIRR_A | MNMIRO_A left, MNMIRO_B | MNMIRR_B right) + symmetric split MNTAIL_A/B immediately flanking the input chamber",
-      "True 2D 2\u00d72 Cross-Quad PMOS top current sources (MPTOPR/MPTOPO: A B / B A, outer-only dummies) inside a custom L-shaped 360\u00b0 M1_NW guard ring, nesting 5-segment serpentine RBIAS flush into the L-cutout",
-      "Compact 52.6 \u00d7 44.3 \u00b5m (2,330.2 \u00b5m\u00b2, -16.7% vs v2) void-free die with coplanar GND-shielded differential inputs and 5-track mirror-symmetric M3 folding spine",
-      "DFM redundant vias (294 VIA1, 296 VIA2, 6,966 CO) + wide dual-layer stacked M2+M3 VDD/GND power buses"
+      "Complete unbroken 360\u00b0 outer macro M1_SUB (P+ substrate) guard ring + true foundry Double Guard Ring (M1_NW inner + M1_SUB outer) wrapping all 6 edges of the L-shaped PMOS N-Well",
+      "Dedicated closed 360\u00b0 M1_SUB isolation pocket around the 5-segment serpentine RBIAS (rppolywo) shielding the high-impedance vb_n bias node on all 4 sides",
+      "True 2D 2\u00d72 Cross-Quad input differential pair (MNINP/MNINN: A B / B A, outer-only foundry dummy poly) inside its own 360\u00b0 M1_SUB chamber with 1:1 equal-length cross-coupled vinp/vinm (4.10 \u00b5m) & X1/X2 (4.80 \u00b5m) routing",
+      "Common-centroid AB | [Quad] | BA active NMOS current mirror load (MNMIRR_A/B, MNMIRO_A/B) + mirror-symmetric split MNTAIL_A/B + 2D 2\u00d72 Cross-Quad PMOS top current sources",
+      "DFM redundant vias (310 VIA1, 312 VIA2, 9,582 CO) + dual-layer stacked M2+M3 VDD/GND rails + coplanar GND-shielded differential exit"
     ],
     "layout_dimensions_um": {
-      "width": 52.6,
-      "height": 44.3,
-      "area_um2": 2330.2,
-      "aspect_ratio": 1.19,
-      "area_reduction_vs_v2_pct": -16.7,
+      "width": 56.2,
+      "height": 47.6,
+      "area_um2": 2675.1,
+      "aspect_ratio": 1.18,
+      "area_reduction_vs_v2_pct": -4.4,
       "densities_pct": {
-        "OD": 24.25,
-        "PO": 22.78,
-        "NW": 40.48,
-        "M1": 11.2,
-        "M2": 12.03,
-        "M3": 9.62
+        "OD": 25.12,
+        "PO": 19.85,
+        "NW": 35.26,
+        "M1": 13.75,
+        "M2": 11.01,
+        "M3": 10.05
       }
     }
   },
@@ -949,14 +949,14 @@
     "lvs_pin_parity_ok": true,
     "gds_connectivity_audit": {
       "nets_checked": 15,
-      "points_audited": 95,
+      "points_audited": 103,
       "terminal_taps_checked": 77,
       "pins_checked": 5,
-      "guard_ring_and_shield_points_checked": 13,
+      "guard_ring_and_shield_points_checked": 21,
       "via_counts": {
-        "VIA1": 294,
-        "VIA2": 296,
-        "CO": 6966
+        "VIA1": 310,
+        "VIA2": 312,
+        "CO": 9582
       },
       "unmapped": [],
       "opens": {},

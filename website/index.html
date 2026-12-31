@@ -127,7 +127,7 @@
               <div class="stage-canvas-wrap">
                 <canvas id="heroLayoutCanvas"></canvas>
                 <div class="stage-overlay-badge">Reference GDS · M3 → M2 → M1 → PO → OD → NW</div>
-                <div class="stage-overlay-badge right" style="color:var(--active)">8,595 real shapes · 48/48 DRC clean</div>
+                <div class="stage-overlay-badge right" style="color:var(--active)">11,264 real shapes · 48/48 DRC clean</div>
               </div>
               <div class="stage-toolbar">
                 <div class="mini-pills">
@@ -286,7 +286,7 @@
             <div class="branch-demo">
               <div class="branch-pills">
                 <button type="button" class="branch-pill active" data-branch="multi_vt">branch/multi_vt</button>
-                <button type="button" class="branch-pill" data-branch="main">main (golden_v4)</button>
+                <button type="button" class="branch-pill" data-branch="main">main (golden_v5)</button>
                 <button type="button" class="branch-pill" data-branch="high_gbw">branch/low_power</button>
               </div>
               <div id="branchDiffBox" class="branch-diff"></div>
@@ -425,8 +425,8 @@
           </div>
           <div class="kpi-card" style="--kpi-accent: var(--m3)">
             <div class="kpi-label">Tapeout Die &amp; DRC</div>
-            <div class="kpi-value">2,330 µm²</div>
-            <div class="kpi-sub">52.6 × 44.3 µm · 48/48 DRC</div>
+            <div class="kpi-value">2,675 µm²</div>
+            <div class="kpi-sub">56.2 × 47.6 µm · 48/48 DRC</div>
           </div>
         </div>
 
@@ -486,9 +486,9 @@
 
                   <div class="die-facts">
                     <div><span>Floorplan</span><strong>Dual 2×2 Cross-Quad + CC Mirror</strong></div>
-                    <div><span>Guard Rings</span><strong>L-M1_NW + 2× 360° SUB</strong></div>
-                    <div><span>DFM Vias</span><strong>294 VIA1 · 296 VIA2</strong></div>
-                    <div><span>95-Pt 3D GDS</span><strong style="color:var(--active)">48/48 DRC · 0 S/O</strong></div>
+                    <div><span>Guard Rings</span><strong>Full 360° Double Ring + RBIAS</strong></div>
+                    <div><span>DFM Vias</span><strong>310 VIA1 · 312 VIA2</strong></div>
+                    <div><span>103-Pt 3D GDS</span><strong style="color:var(--active)">48/48 DRC · 0 S/O</strong></div>
                   </div>
                 </aside>
               </div>
@@ -608,17 +608,17 @@
                       <div>Rules Checked: <strong>48 (OA Techfile)</strong></div>
                       <div>Total Violations: <strong>0</strong></div>
                       <div>M1/M2/M3/VIA/PO/OD: <strong>0 violations</strong></div>
-                      <div>Cross-Quad &amp; Rings: <strong>Dual 2×2 · L-NW + 2× SUB</strong></div>
+                      <div>Guard &amp; Matching: <strong>Double Ring · Dual 2×2</strong></div>
                     </div>
                   </div>
 
                   <div class="audit-box">
-                    <h4><span>Pre-Signoff LVS &amp; 95-Pt 3D GDS Trace</span><span class="status-pill pass">PRECHECK_MATCH</span></h4>
+                    <h4><span>Pre-Signoff LVS &amp; 103-Pt 3D GDS Trace</span><span class="status-pill pass">PRECHECK_MATCH</span></h4>
                     <div class="audit-kv">
                       <div>Extracted Clusters: <strong>15 / 15 nets</strong></div>
-                      <div>Points Audited: <strong>95 (77 taps + 5 pins + 13 rings)</strong></div>
+                      <div>Points Audited: <strong>103 (77 taps + 5 pins + 21 rings)</strong></div>
                       <div>Shorts / Opens: <strong>0 / 0</strong></div>
-                      <div>DFM Redundant Vias: <strong>294 VIA1 · 296 VIA2</strong></div>
+                      <div>DFM Redundant Vias: <strong>310 VIA1 · 312 VIA2</strong></div>
                     </div>
                   </div>
 
