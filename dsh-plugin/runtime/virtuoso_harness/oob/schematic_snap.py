@@ -430,7 +430,7 @@ def render(
 
     # 2. Draw devices using tight terminal geometry (never covering wire stubs!)
     for inst in real_insts:
-        iname, ilib, icell, _iview, _ixy, _orient, _ibox, terms, params = inst
+        iname, ilib, icell, _iview, _ixy, orient, _ibox, terms, params = inst
         kind = _classify_device(ilib, icell, terms)
         bx0, by0, bx1, by1 = _tight_device_bounds(inst, kind)
         rx0, ry0 = min(sx(bx0), sx(bx1)), min(sy(by0), sy(by1))
@@ -441,61 +441,145 @@ def render(
         gy0, gy1 = my - bh / 2.0, my + bh / 2.0
         stroke_w = max(2, round(1.6 * scale))
 
+        # Exact pixel terminal coordinates for orientation- and PDK-exact glyph placement
+        term_pix = {}
+        for tname, _tnet, tcenter in terms or []:
+            if isinstance(tcenter, list) and len(tcenter) == 2:
+                term_pix[str(tname).upper()] = (sx(float(tcenter[0])), sy(float(tcenter[1])))
+
         if kind in ("nmos", "pmos"):
             accent = pal["nmos_accent"] if kind == "nmos" else pal["pmos_accent"]
-            # Authentic schematic MOSFET glyph centered tightly inside terminal span
-            gate_x = gx0 + bw * 0.34
-            chan_x = gx0 + bw * 0.52
-            top_lead_y = gy0 + bh * 0.22
-            bot_lead_y = gy1 - bh * 0.22
-            # Subtle backing halo so grid lines don't cut through symbol
-            cd.rectangle((gx0 + 1, gy0 + 1, gx1 - 1, gy1 - 1), fill=pal["surface"])
+            p_g = term_pix.get("G")
+            p_d = term_pix.get("D")
+            p_s = term_pix.get("S")
+            p_b = term_pix.get("B")
+            if p_g and p_d and p_s and math.hypot(p_d[0] - p_s[0], p_d[1] - p_s[1]) > 1e-3:
+                ds_mid = ((p_d[0] + p_s[0]) / 2.0, (p_d[1] + p_s[1]) / 2.0)
+                ds_len = math.hypot(p_d[0] - p_s[0], p_d[1] - p_s[1])
+                u_ds = ((p_d[0] - p_s[0]) / ds_len, (p_d[1] - p_s[1]) / ds_len)
+                vg_raw = (p_g[0] - ds_mid[0], p_g[1] - ds_mid[1])
+                g_proj = vg_raw[0] * u_ds[0] + vg_raw[1] * u_ds[1]
+                vg_perp = (vg_raw[0] - g_proj * u_ds[0], vg_raw[1] - g_proj * u_ds[1])
+                g_span = math.hypot(vg_perp[0], vg_perp[1])
+                if g_span > 1e-3:
+                    u_g = (vg_perp[0] / g_span, vg_perp[1] / g_span)
+                else:
+                    flip_x = str(orient or "R0").upper() in ("MY", "R180")
+                    u_g = (1.0, 0.0) if flip_x else (-1.0, 0.0)
+                    g_span = max(bw * 0.85, 10.0 * scale)
+                half_ds = ds_len / 2.0
+            else:
+                # Fallback when a custom symbol omits named D/G/S pin coords
+                ori = str(orient or "R0").upper()
+                flip_x = ori in ("MY", "R180")
+                flip_y = ori in ("MX", "R180")
+                ds_x = gx0 if flip_x else gx1
+                g_x = gx1 if flip_x else gx0
+                if (kind == "pmos") ^ flip_y:
+                    p_s, p_d = (ds_x, gy0), (ds_x, gy1)
+                else:
+                    p_d, p_s = (ds_x, gy0), (ds_x, gy1)
+                p_g = (g_x, my)
+                p_b = (ds_x, my)
+                ds_mid = (ds_x, my)
+                ds_len = max(bh, 14.0 * scale)
+                u_ds = ((p_d[0] - p_s[0]) / ds_len, (p_d[1] - p_s[1]) / ds_len)
+                u_g = (1.0, 0.0) if flip_x else (-1.0, 0.0)
+                g_span = max(bw, 12.0 * scale)
+                g_proj = 0.0
+                half_ds = ds_len / 2.0
+
+            def _pt(ag: float, ads: float) -> tuple[float, float]:
+                return (
+                    ds_mid[0] + ag * u_g[0] + ads * u_ds[0],
+                    ds_mid[1] + ag * u_g[1] + ads * u_ds[1],
+                )
+
+            chan_g = g_span * 0.44
+            gate_g = g_span * 0.62
+            lead_ds = half_ds * 0.56
+            chan_ext = half_ds * 0.74
+            # Tight inner backing halo so grid lines don't cut through gate/channel
+            halo = [
+                _pt(gate_g + g_span * 0.08, -chan_ext),
+                _pt(chan_g - g_span * 0.10, -chan_ext),
+                _pt(chan_g - g_span * 0.10, chan_ext),
+                _pt(gate_g + g_span * 0.08, chan_ext),
+            ]
+            cd.polygon(halo, fill=pal["surface"])
             # Gate plate & channel bar
-            cd.line((gate_x, top_lead_y, gate_x, bot_lead_y), fill=accent, width=stroke_w)
-            cd.line((chan_x, gy0 + bh * 0.14, chan_x, gy1 - bh * 0.14), fill=pal["device_stroke"], width=stroke_w)
-            # Gate lead + PMOS bubble
+            cd.line((_pt(gate_g, -lead_ds), _pt(gate_g, lead_ds)), fill=accent, width=stroke_w)
+            cd.line((_pt(chan_g, -chan_ext), _pt(chan_g, chan_ext)), fill=pal["device_stroke"], width=stroke_w)
+            # Gate lead + PMOS inversion bubble (always facing actual Gate terminal p_g)
             if kind == "pmos":
-                br = max(2.2 * scale, min(3.2 * scale, bw * 0.14))
-                cd.ellipse((gate_x - 2 * br, my - br, gate_x, my + br), outline=accent, width=max(1, scale))
-                cd.line((gx0, my, gate_x - 2 * br, my), fill=accent, width=stroke_w)
+                br = max(2.0 * scale, min(3.2 * scale, g_span * 0.16))
+                bc = _pt(gate_g + br, g_proj)
+                cd.ellipse((bc[0] - br, bc[1] - br, bc[0] + br, bc[1] + br), outline=accent, width=max(1, scale))
+                g_edge = _pt(gate_g + 2.0 * br, g_proj)
+                if g_span > gate_g + 2.0 * br + 0.5:
+                    cd.line((p_g, g_edge), fill=accent, width=stroke_w)
             else:
-                cd.line((gx0, my, gate_x, my), fill=accent, width=stroke_w)
-            # Drain (top) and Source (bottom) leads to exact right/top/bottom pins
-            cd.line((chan_x, top_lead_y, gx1, top_lead_y), fill=pal["device_stroke"], width=stroke_w)
-            cd.line((gx1, gy0, gx1, top_lead_y), fill=pal["device_stroke"], width=stroke_w)
-            cd.line((chan_x, bot_lead_y, gx1, bot_lead_y), fill=pal["device_stroke"], width=stroke_w)
-            cd.line((gx1, bot_lead_y, gx1, gy1), fill=pal["device_stroke"], width=stroke_w)
-            # Bulk tap
-            cd.line((chan_x, my, gx1, my), fill=pal["text_muted"], width=max(1, scale))
-            # Source/bulk direction arrowhead
-            ah = max(2.2 * scale, bw * 0.13)
+                cd.line((p_g, _pt(gate_g, g_proj)), fill=accent, width=stroke_w)
+            # Drain & Source leads landing with 0 px offset on exact OA pins p_d and p_s
+            d_corner = _pt(0.0, lead_ds)
+            s_corner = _pt(0.0, -lead_ds)
+            cd.line((_pt(chan_g, lead_ds), d_corner, p_d), fill=pal["device_stroke"], width=stroke_w)
+            cd.line((_pt(chan_g, -lead_ds), s_corner, p_s), fill=pal["device_stroke"], width=stroke_w)
+            # Bulk tap landing on exact OA pin p_b
+            if p_b:
+                vb = (p_b[0] - ds_mid[0], p_b[1] - ds_mid[1])
+                b_proj = vb[0] * u_ds[0] + vb[1] * u_ds[1]
+                cd.line((_pt(chan_g, b_proj), p_b), fill=pal["text_muted"], width=max(1, scale))
+            # Source current-direction arrowhead (always on real Source arm -lead_ds)
+            ah = max(2.1 * scale, min(3.8 * scale, g_span * 0.18))
             if kind == "nmos":
-                cd.polygon(
-                    [(gx1 - ah * 0.3, bot_lead_y), (gx1 - ah * 1.4, bot_lead_y - ah * 0.6), (gx1 - ah * 1.4, bot_lead_y + ah * 0.6)],
-                    fill=accent,
-                )
+                # Outward from channel toward Source (-u_g)
+                tip = _pt(ah * 0.20, -lead_ds)
+                b1 = _pt(ah * 1.45, -lead_ds - ah * 0.60)
+                b2 = _pt(ah * 1.45, -lead_ds + ah * 0.60)
             else:
-                cd.polygon(
-                    [(chan_x + ah * 0.3, top_lead_y), (chan_x + ah * 1.4, top_lead_y - ah * 0.6), (chan_x + ah * 1.4, top_lead_y + ah * 0.6)],
-                    fill=accent,
-                )
+                # Inward from Source toward channel (+u_g)
+                tip = _pt(chan_g - ah * 0.15, -lead_ds)
+                b1 = _pt(chan_g - ah * 1.40, -lead_ds - ah * 0.60)
+                b2 = _pt(chan_g - ah * 1.40, -lead_ds + ah * 0.60)
+            cd.polygon([tip, b1, b2], fill=accent)
         elif kind == "res":
-            cd.rectangle((gx0 + 1, gy0 + 1, gx1 - 1, gy1 - 1), fill=pal["surface"])
+            pin_vals = list(term_pix.values())
+            if len(pin_vals) >= 2 and math.hypot(pin_vals[1][0] - pin_vals[0][0], pin_vals[1][1] - pin_vals[0][1]) > 1e-3:
+                p0, p1 = pin_vals[0], pin_vals[1]
+            else:
+                p0, p1 = (mx, gy0), (mx, gy1)
+            r_len = math.hypot(p1[0] - p0[0], p1[1] - p0[1])
+            ur = ((p1[0] - p0[0]) / r_len, (p1[1] - p0[1]) / r_len)
+            vr = (-ur[1], ur[0])
+            amp = max(min(bw, bh) * 0.26, 4.2 * scale)
             pts = []
             steps = 6
             for k in range(steps + 1):
-                t = k / steps
-                z_y = gy0 + bh * (0.12 + 0.76 * t)
-                z_x = mx + ((-1) ** k) * max(bw * 0.32, 4.5 * scale) if 0 < k < steps else mx
-                pts.append((z_x, z_y))
-            cd.line((mx, gy0, pts[0][0], pts[0][1]), fill=pal["device_stroke"], width=stroke_w)
+                t = 0.14 + 0.72 * (k / steps)
+                off = ((-1) ** k) * amp if 0 < k < steps else 0.0
+                pts.append((p0[0] + ur[0] * r_len * t + vr[0] * off, p0[1] + ur[1] * r_len * t + vr[1] * off))
+            cd.line((p0, pts[0]), fill=pal["device_stroke"], width=stroke_w)
             cd.line(pts, fill=pal["device_stroke"], width=stroke_w)
-            cd.line((pts[-1][0], pts[-1][1], mx, gy1), fill=pal["device_stroke"], width=stroke_w)
+            cd.line((pts[-1], p1), fill=pal["device_stroke"], width=stroke_w)
         elif kind == "cap":
-            cd.line((gx0 + bw * 0.1, my - 3.5 * scale, gx1 - bw * 0.1, my - 3.5 * scale), fill=pal["device_stroke"], width=stroke_w + 1)
-            cd.line((gx0 + bw * 0.1, my + 3.5 * scale, gx1 - bw * 0.1, my + 3.5 * scale), fill=pal["device_stroke"], width=stroke_w + 1)
-            cd.line((mx, gy0, mx, my - 3.5 * scale), fill=pal["device_stroke"], width=stroke_w)
-            cd.line((mx, my + 3.5 * scale, mx, gy1), fill=pal["device_stroke"], width=stroke_w)
+            pin_vals = list(term_pix.values())
+            if len(pin_vals) >= 2 and math.hypot(pin_vals[1][0] - pin_vals[0][0], pin_vals[1][1] - pin_vals[0][1]) > 1e-3:
+                p0, p1 = pin_vals[0], pin_vals[1]
+            else:
+                p0, p1 = (mx, gy0), (mx, gy1)
+            c_len = math.hypot(p1[0] - p0[0], p1[1] - p0[1])
+            uc = ((p1[0] - p0[0]) / c_len, (p1[1] - p0[1]) / c_len)
+            vc = (-uc[1], uc[0])
+            cm = ((p0[0] + p1[0]) / 2.0, (p0[1] + p1[1]) / 2.0)
+            gap = min(3.5 * scale, c_len * 0.14)
+            pw_c = max(min(bw, bh) * 0.40, 6.0 * scale)
+            pl0 = (cm[0] - uc[0] * gap, cm[1] - uc[1] * gap)
+            pl1 = (cm[0] + uc[0] * gap, cm[1] + uc[1] * gap)
+            cd.line(((pl0[0] - vc[0] * pw_c, pl0[1] - vc[1] * pw_c), (pl0[0] + vc[0] * pw_c, pl0[1] + vc[1] * pw_c)), fill=pal["device_stroke"], width=stroke_w + 1)
+            cd.line(((pl1[0] - vc[0] * pw_c, pl1[1] - vc[1] * pw_c), (pl1[0] + vc[0] * pw_c, pl1[1] + vc[1] * pw_c)), fill=pal["device_stroke"], width=stroke_w + 1)
+            cd.line((p0, pl0), fill=pal["device_stroke"], width=stroke_w)
+            cd.line((pl1, p1), fill=pal["device_stroke"], width=stroke_w)
         elif kind == "source":
             r = min(bw, bh) * 0.38
             cd.ellipse((mx - r, my - r, mx + r, my + r), fill=pal["device_fill"], outline=pal["device_stroke"], width=stroke_w)
@@ -536,22 +620,27 @@ def render(
                     continue
                 tx, ty = sx(float(tcenter[0])), sy(float(tcenter[1]))
                 fg, bg, bdr = _net_style(tnet, pal)
-                if tk in ("D", "PLUS"):
-                    # Above Drain / top terminal
-                    ux, vy = tx, min(ty, gy0) - 10 * scale
-                    offs = [(0, 0), (14 * scale, 0), (-14 * scale, 0), (0, -9 * scale)]
-                elif tk in ("S", "MINUS"):
-                    # Below Source / bottom terminal
-                    ux, vy = tx, max(ty, gy1) + 10 * scale
-                    offs = [(0, 0), (14 * scale, 0), (-14 * scale, 0), (0, 9 * scale)]
+                if tk in ("D", "PLUS", "S", "MINUS"):
+                    if ty <= my:
+                        ux, vy = tx, min(ty, gy0) - 10 * scale
+                        offs = [(0, 0), (14 * scale, 0), (-14 * scale, 0), (0, -9 * scale)]
+                    else:
+                        ux, vy = tx, max(ty, gy1) + 10 * scale
+                        offs = [(0, 0), (14 * scale, 0), (-14 * scale, 0), (0, 9 * scale)]
                 elif tk == "G":
-                    # Left of Gate stub
-                    ux, vy = min(tx, gx0) - 18 * scale, ty
-                    offs = [(0, 0), (-8 * scale, 0), (0, -8 * scale), (0, 8 * scale)]
+                    if tx <= mx:
+                        ux, vy = min(tx, gx0) - 18 * scale, ty
+                        offs = [(0, 0), (-8 * scale, 0), (0, -8 * scale), (0, 8 * scale)]
+                    else:
+                        ux, vy = max(tx, gx1) + 18 * scale, ty
+                        offs = [(0, 0), (8 * scale, 0), (0, -8 * scale), (0, 8 * scale)]
                 else:
-                    # Right of Bulk or extra pin
-                    ux, vy = max(tx, gx1) + 16 * scale, ty
-                    offs = [(0, 0), (8 * scale, 0), (0, 8 * scale), (0, -8 * scale)]
+                    if tx >= mx:
+                        ux, vy = max(tx, gx1) + 16 * scale, ty
+                        offs = [(0, 0), (8 * scale, 0), (0, 8 * scale), (0, -8 * scale)]
+                    else:
+                        ux, vy = min(tx, gx0) - 16 * scale, ty
+                        offs = [(0, 0), (-8 * scale, 0), (0, 8 * scale), (0, -8 * scale)]
                 _place_badge(
                     cd,
                     str(tnet)[:12],
