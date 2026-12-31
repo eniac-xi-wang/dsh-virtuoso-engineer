@@ -40,14 +40,14 @@ const BRANCH_DEMOS = {
       { cls: 'diff-meta', text: '# Active Scratch: vh_scratch_u3evxzn9 vs Source: FC_OTA_20M' },
       { cls: 'diff-add',  text: '+ fc_ota_20m/schematic   (19 instances, 15 nets, 5 pins, orthogonal routed)' },
       { cls: 'diff-add',  text: '+ fc_ota_20m/symbol      (auto-generated canonical pin order)' },
-      { cls: 'diff-add',  text: '+ fc_ota_20m/layout      (23 PCells + dummies, L-M1_NW + 2× SUB rings, 49.4 × 41.3 µm, 48/48 DRC clean)' },
-      { cls: 'diff-meta', text: '# Snapshot s003 ("golden_v3", -27.1% vs v2) saved — rollback or commit selectively anytime' },
+      { cls: 'diff-add',  text: '+ fc_ota_20m/layout      (26 PCells, Dual 2×2 Cross-Quad + CC Mirror, 52.6 × 44.3 µm, 48/48 DRC clean)' },
+      { cls: 'diff-meta', text: '# Snapshot s004 ("golden_v4", 1:1 X-crossed diff pair) saved — rollback or commit anytime' },
     ],
   },
   high_gbw: {
     cmd: 'vh ws branch exp_low_power && vh edit set-param ... RBIAS l=120u',
     lines: [
-      { cls: 'diff-meta', text: '# Parallel exploration branch without losing golden_v3 state' },
+      { cls: 'diff-meta', text: '# Parallel exploration branch without losing golden_v4 state' },
       { cls: 'diff-del',  text: '- RBIAS: l=100u (IDD=182.1 µA, GBW=42.83 MHz, SR=+26.3 V/µs)' },
       { cls: 'diff-add',  text: '+ RBIAS: l=120u (IDD=147.7 µA, GBW=38.43 MHz, SR=+21.2 V/µs)' },
       { cls: 'diff-meta', text: '# Instant 1-command switch back: vh ws switch main' },
@@ -122,7 +122,7 @@ const CLI_GROUPS = [
     id: 'ws', badge: 'Sandbox',
     title: 'vh ws — Multi-Project Workspaces, Branches & Snapshots',
     desc: 'Every edit runs in an isolated Scratch OA library. Fork named projects, branch parallel topologies, diff cleanly, snapshot golden milestones, or commit selectively.',
-    cmd: 'vh ws new fc_ota_20m --lib FC_OTA_20M --tech tsmcN65 && vh ws snapshot golden_v3',
+    cmd: 'vh ws new fc_ota_20m --lib FC_OTA_20M --tech tsmcN65 && vh ws snapshot golden_v4',
     out: `{
   "ok": true,
   "data": {
@@ -130,7 +130,7 @@ const CLI_GROUPS = [
     "source": "FC_OTA_20M",
     "tech_lib": "tsmcN65",
     "workspace": "vh_scratch_u3evxzn9",
-    "snapshot": { "id": "s003", "label": "golden_v3", "views": 4 }
+    "snapshot": { "id": "s004", "label": "golden_v4", "views": 4 }
   }
 }`,
   },

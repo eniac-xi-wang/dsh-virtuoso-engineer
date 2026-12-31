@@ -1,26 +1,26 @@
 {
   "clean": true,
-  "points_audited": 87,
+  "points_audited": 95,
   "nets_verified": 15,
   "unmapped": [],
   "opens": {},
   "shorts": [],
   "die_um": [
-    49.4,
-    41.3
+    52.6,
+    44.3
   ],
-  "area_um2": 2040.2,
+  "area_um2": 2330.2,
   "densities_pct": {
-    "OD": 27.42,
-    "PO": 26.03,
-    "NW": 43.34,
-    "M1": 12.52,
-    "M2": 11.61,
-    "M3": 9.82
+    "OD": 24.25,
+    "PO": 22.78,
+    "NW": 40.48,
+    "M1": 11.2,
+    "M2": 12.03,
+    "M3": 9.62
   },
   "via_counts": {
-    "VIA1": 256,
-    "VIA2": 250,
-    "CO": 6861
+    "VIA1": 294,
+    "VIA2": 296,
+    "CO": 6966
   }
 }
