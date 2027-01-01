@@ -83,6 +83,211 @@ const PIPELINE_STAGES = [
   },
 ];
 
+const REVIEW_MODES = [
+  {
+    id: 'grounding',
+    num: '01 · Visual Grounding',
+    tabTitle: 'AI Visual Grounding',
+    tabSub: 'geCreateHilightSet + SVG',
+    badge: 'Non-Destructive Multi-Color Highlights',
+    title: 'AI Highlights Findings Live Inside Cadence Virtuoso & Live Stage',
+    desc: 'When the agent explains a matching structure, parasitic path, or failing device, it calls virtuoso_stage_highlight to draw high-contrast native Cadence hilite overlays (and synchronized SVG overlays on static layout/schematic snapshots)—zero OA mutation and zero Scratch dirtiness.',
+    chips: [
+      { text: 'geCreateHilightSet', green: false },
+      { text: '0 OA Mutations · 0 Dirty Scratch', green: true },
+      { text: 'Live GUI + Static Snap SVG Sync', green: false },
+    ],
+    img: './assets/virtuoso_visual_grounding.png',
+    imgAlt: 'Real Cadence Virtuoso IC618 multi-color AI Visual Grounding highlights',
+    imgCaption: 'Real Cadence Virtuoso IC618 — AI-driven multi-color geCreateHilightSet highlights (IN+ Quad cyan, IN- Quad amber, Tail A/B green)',
+    imgBadge: 'Real Cadence IC618 · Multi-Color Visual Grounding',
+    footLeft: 'Cyan: IN+ Quad (MNINP_A/B) · Amber: IN- Quad (MNINN_A/B) · Green: Tail A/B',
+    footRight: 'Click image to inspect 1440×900 capture',
+    simPill: '',
+    payloadLabel: 'virtuoso_stage_highlight / vh daemon highlight',
+    cmd: 'vh daemon highlight vh_scratch_u3evxzn9 fc_ota_20m layout --items-json \'[{"kind":"inst","target":"MNINP","color":"cyan","label":"IN+ Quad"},{"kind":"inst","target":"MNINN","color":"amber","label":"IN- Quad"},{"kind":"inst","target":"MNTAIL","color":"green","label":"Tail A/B"}]\' --zoom --cross-probe',
+    json: `{
+  "ok": true,
+  "data": {
+    "lib": "vh_scratch_u3evxzn9",
+    "cell": "fc_ota_20m",
+    "view": "layout",
+    "matched": 6,
+    "items": [
+      { "target": "MNINP",  "color": "cyan",  "label": "IN+ Quad", "matched_names": ["MNINP_A", "MNINP_B"] },
+      { "target": "MNINN",  "color": "amber", "label": "IN- Quad", "matched_names": ["MNINN_B", "MNINN_A"] },
+      { "target": "MNTAIL", "color": "green", "label": "Tail A/B", "matched_names": ["MNTAIL_B", "MNTAIL_A"] }
+    ],
+    "counterpart": { "view": "schematic", "matched": 3 },
+    "scratch_dirty": null
+  }
+}`,
+  },
+  {
+    id: 'selection',
+    num: '02 · Click-to-Ask',
+    tabTitle: 'Ask Selection',
+    tabSub: 'Read-Only Browse · 2 ms',
+    badge: 'Decoupled Read-Only Browse vs. Human Edit',
+    title: 'Click Any Transistor on the Live Canvas—Ask AI Without Locking Writes',
+    desc: 'In default Agent mode, Virtuoso stays in ?mode "r" while a Host-side RFB gate allows zoom, pan, and click-select (blocking all write keys). Clicking a device automatically floats an Ask AI / Cross-Probe pill populated with live geGetSelSet CDF parameters—so AI can immediately act on edit requests with zero E_LOCK friction.',
+    chips: [
+      { text: '2 ms geGetSelSet Read', green: true },
+      { text: 'RFB Read-Only Key Whitelist', green: false },
+      { text: 'Optional Handback-on-Send', green: false },
+    ],
+    img: './assets/layout_virtuoso_gui.png',
+    imgAlt: 'Live Cadence Virtuoso Canvas with Click-to-Ask Selection Pill',
+    imgCaption: 'Read-Only Browse on Live Virtuoso Canvas — click any device to surface structured CDF context & Ask AI pill',
+    imgBadge: 'Read-Only Browse (?mode "r") · Click Any Device',
+    footLeft: 'No mode switch needed to inspect or ask · Click "Edit in Virtuoso" only for manual layout edits',
+    footRight: 'geGetSelSet → JSON in 2 ms',
+    simPill: '<span class="rsp-dot"></span><span><strong>Selected:</strong> MNINP_A (nch_lvt, w=2u, l=1u)</span><span class="rsp-cta">Ask AI</span><span class="rsp-ghost">⇄ Schematic</span>',
+    payloadLabel: 'vh daemon selection (allowed in both Browse & Edit modes)',
+    cmd: 'vh daemon selection --json',
+    json: `{
+  "ok": true,
+  "data": {
+    "active": true,
+    "lib": "vh_scratch_u3evxzn9",
+    "cell": "fc_ota_20m",
+    "view": "layout",
+    "selection_count": 1,
+    "items": [
+      {
+        "obj_type": "inst",
+        "name": "MNINP_A",
+        "cell": "nch_lvt",
+        "orient": "R0",
+        "bbox": [21.605, 11.56, 25.795, 14.51],
+        "params": { "model": "nch_lvt", "l": "1u", "w": "2u", "fingers": "3" }
+      }
+    ]
+  }
+}`,
+  },
+  {
+    id: 'crossprobe',
+    num: '03 · 1:N Cross-Probe',
+    tabTitle: 'Analog Cross-Probing',
+    tabSub: 'Schematic ↔ Split Layout',
+    badge: 'Analog-Aware 1:N Split Unit & OP Mapping',
+    title: 'Map Hierarchical OP Rows, Schematic Devices & Split Cross-Quad Units',
+    desc: 'Analog layouts split single schematic transistors into interdigitated or common-centroid fingers. vh inspect crossprobe strips Spectre hierarchy prefixes (XDUT.MNINP → MNINP), resolves 1:N layout units (MNINP_A + MNINP_B) and vhSchInst tags, and highlights both schematic and layout views simultaneously.',
+    chips: [
+      { text: 'XDUT.MNINP → MNINP_A + MNINP_B', green: true },
+      { text: 'OP Table Click → Dual Highlight', green: false },
+      { text: '28 ms OA Resolution', green: false },
+    ],
+    img: './assets/schematic_dark.png',
+    imgAlt: 'Schematic to Layout 1:N Analog Cross-Probing',
+    imgCaption: 'Schematic MNINP (nch_lvt, w=2u, nf=6) cross-probed to 2×2 Cross-Quad layout units MNINP_A & MNINP_B',
+    imgBadge: '1:N Analog Mapping · Schematic ↔ Layout ↔ OP Table',
+    footLeft: 'Supports exact match, _A/_B/.1 split suffixes, vhSchInst properties & net fanout',
+    footRight: 'Synced dual-view highlight',
+    simPill: '<span class="rsp-dot"></span><span><strong>Cross-Probe:</strong> SCH MNINP ⇄ LAY MNINP_A, MNINP_B</span><span class="rsp-ghost">View Layout</span>',
+    payloadLabel: 'vh inspect crossprobe (strips XDUT. / I0. prefixes)',
+    cmd: 'vh inspect crossprobe vh_scratch_u3evxzn9 fc_ota_20m --inst XDUT.MNINP',
+    json: `{
+  "ok": true,
+  "data": {
+    "query": {
+      "input": "XDUT.MNINP",
+      "normalized": "MNINP",
+      "schematic_inst": {
+        "name": "MNINP", "cell": "nch_lvt",
+        "terminals": { "D": "X1", "G": "vinp", "S": "tail", "B": "gnd" },
+        "params": { "l": "1u", "w": "2u", "wf": "12.0u", "fingers": "6" }
+      },
+      "layout_insts": [
+        { "name": "MNINP_A", "bbox": [21.605, 11.56, 25.795, 14.51] },
+        { "name": "MNINP_B", "bbox": [26.405, 4.76,  30.595, 7.71] }
+      ],
+      "connected_nets": ["X1", "gnd", "tail", "vinp"]
+    }
+  }
+}`,
+  },
+  {
+    id: 'region',
+    num: '04 · Ask Region',
+    tabTitle: 'Multimodal Region Box',
+    tabSub: 'Exact ROI + 2× PNG Crop',
+    badge: 'Spatial OA Query + High-DPI Local Visual Crop',
+    title: 'Drag a Box on Any Layout, Schematic, or Live Canvas to Ask About a Local Area',
+    desc: 'Every snap layout / snap schematic carries exact roi + plot_px sidecar metadata. Dragging a box simultaneously saves a high-DPI PNG crop for multimodal vision AND converts pixel bounds into exact OA microns to query overlapping instances, layers, and sibling-schematic nets.',
+    chips: [
+      { text: 'Exact roi + plot_px Transform', green: false },
+      { text: 'Auto Sibling-Schematic Net Enrichment', green: true },
+      { text: '.vh_cache/ High-DPI Crop PNG', green: false },
+    ],
+    img: './assets/layout_klayout.png',
+    imgAlt: 'KLayout High-DPI Snapshot for Multimodal Region Query',
+    imgCaption: 'Drag any ROI box on a KLayout or OA Schematic snap to send both exact OA objects and a high-DPI PNG crop',
+    imgBadge: 'Drag-Box ROI · [21.0, 4.0, 31.0, 15.0] µm',
+    footLeft: 'Works on KLayout layout snaps, OA schematic snaps & live noVNC canvas',
+    footRight: '4 split units · 6 enriched nets · 14 layers',
+    simPill: '<span class="rsp-dot"></span><span><strong>ROI [21, 4, 31, 15] µm:</strong> MNINP_A/B, MNINN_A/B · 6 nets</span><span class="rsp-cta">Ask AI</span>',
+    payloadLabel: 'vh inspect region + local .vh_cache/review_crop_*.png',
+    cmd: 'vh inspect region vh_scratch_u3evxzn9 fc_ota_20m layout --bbox 21,4,31,15',
+    json: `{
+  "ok": true,
+  "data": {
+    "bbox": [21.0, 4.0, 31.0, 15.0],
+    "instances": [
+      { "name": "MNINP_A", "sch_inst": "MNINP", "terminals": { "D": "X1", "G": "vinp", "S": "tail", "B": "gnd" } },
+      { "name": "MNINP_B", "sch_inst": "MNINP", "terminals": { "D": "X1", "G": "vinp", "S": "tail", "B": "gnd" } },
+      { "name": "MNINN_A", "sch_inst": "MNINN", "terminals": { "D": "X2", "G": "vinm", "S": "tail", "B": "gnd" } },
+      { "name": "MNINN_B", "sch_inst": "MNINN", "terminals": { "D": "X2", "G": "vinm", "S": "tail", "B": "gnd" } }
+    ],
+    "nets": ["X2", "gnd", "vinm", "tail", "X1", "vinp"],
+    "layers": ["M3", "M2", "M1", "VIA1", "VIA2", "PO", "OD", "CO", "NP", "VTL_N"]
+  }
+}`,
+  },
+  {
+    id: 'waveform',
+    num: '05 · Ask Waveform',
+    tabTitle: 'Waveform Slice Q&A',
+    tabSub: 'A/B Cursors + 2× Plot PNG',
+    badge: 'Dual-Cursor / Zoom-Window Numerical Stats + Plot Crop',
+    title: 'Place A/B Cursors on Bode or Transient Plots and Ask Why a Feature Happens',
+    desc: 'Click directly inside the interactive Bode or transient oscilloscope to drop A/B cursors (or zoom into a settling ring), then click Ask Slice. Live Stage computes exact Δf/Δt, ΔdB/Δφ, min/max, peak-to-peak, and overshoot% alongside a 2× PNG snapshot for instant root-cause diagnosis.',
+    chips: [
+      { text: 'A/B Cursors & Zoom Window', green: false },
+      { text: 'Exact ΔdB · Δφ · Overshoot% Stats', green: true },
+      { text: '2× SVG→PNG Visual Evidence', green: false },
+    ],
+    img: './assets/bode_dark.png',
+    imgAlt: 'Interactive AC Bode Plot with Waveform Slice Q&A',
+    imgCaption: 'Interactive Bode & Transient Scope — A/B cursor slice stats + 2× PNG crop delivered straight to the Agent',
+    imgBadge: 'Interactive Scope · A/B Cursor Slice Q&A',
+    footLeft: 'One-click "Ask Slice" in both the scope toolbar and A/B cursor readout strip',
+    footRight: 'Exact PSF numbers + visual curve',
+    simPill: '<span class="rsp-dot"></span><span><strong>Slice:</strong> 31.6 kHz → 42.8 MHz · ΔdB=-60.0 dB · PM=68.5°</span><span class="rsp-cta">Ask Slice</span>',
+    payloadLabel: 'Interactive Design Review — waveform slice payload',
+    cmd: '# Live Stage Ask Slice → .vh_cache/review_crop_waveform.png + structured PSF stats',
+    json: `{
+  "mode": "waveform",
+  "analysis": "ac.ac",
+  "slice_source": "cursors_ab",
+  "x_range_hz": [31580, 42834586.8],
+  "traces": [
+    {
+      "signal": "out",
+      "mag_start_db": 60.01,
+      "mag_end_db": 0.0,
+      "delta_db": -60.01,
+      "phase_start_deg": -44.8,
+      "phase_end_deg": -111.53,
+      "delta_phase_deg": -66.73
+    }
+  ],
+  "crop_png": ".vh_cache/review_crop_waveform_2x.png"
+}`,
+  },
+];
+
 const CLI_GROUPS = [
   {
     id: 'connect', badge: 'SSH / Local',
@@ -103,18 +308,20 @@ const CLI_GROUPS = [
   },
   {
     id: 'daemon', badge: 'Live Stage',
-    title: 'vh daemon — Real-Time Virtuoso Session & Human Takeover',
-    desc: 'Manages the persistent Virtuoso/SKILL bridge, focuses any cellview or bounding box on the Live Stage, and toggles Agent ⇄ Human control without restarting.',
-    cmd: 'vh daemon focus vh_scratch_u3evxzn9 fc_ota_20m layout',
+    title: 'vh daemon — Live Stage, Selection, Highlights & Human Control',
+    desc: 'Manages the persistent Virtuoso/SKILL bridge, reads live GUI selection (geGetSelSet), draws non-destructive multi-color highlights synced to Live Stage, and toggles Read-Only Browse ⇄ Human Edit without restarting.',
+    cmd: 'vh daemon highlight vh_scratch_u3evxzn9 fc_ota_20m layout --inst MNINP --color cyan --label "IN+ Quad" --cross-probe --zoom',
     out: `{
   "ok": true,
   "data": {
-    "running": true,
-    "project": "fc_ota_20m",
-    "workspace": "vh_scratch_u3evxzn9",
-    "control_mode": "agent",
-    "focus": { "cell": "fc_ota_20m", "view": "layout" },
-    "display": { "active": true, "geometry": "1440x900" }
+    "lib": "vh_scratch_u3evxzn9",
+    "cell": "fc_ota_20m",
+    "view": "layout",
+    "matched": 2,
+    "items": [
+      { "kind": "inst", "target": "MNINP", "color": "cyan", "label": "IN+ Quad", "matched_names": ["MNINP_A", "MNINP_B"] }
+    ],
+    "counterpart": { "view": "schematic", "matched": 1 }
   }
 }`,
   },
@@ -151,16 +358,21 @@ const CLI_GROUPS = [
   },
   {
     id: 'inspect', badge: 'Read-Only',
-    title: 'vh inspect — OA Topology, PDK Catalog & Netlist Parity',
-    desc: 'Inspect libraries, cell geometry, CDF values, offline PDK corners/decks, and natively export & parity-check Spectre/SPICE netlists directly against OpenAccess.',
-    cmd: 'vh inspect netlist vh_scratch_u3evxzn9 fc_ota_20m --check-against tb_oa_mc.scs',
+    title: 'vh inspect — OA Topology, 1:N Cross-Probe, Region ROI & Netlist Parity',
+    desc: 'Inspect libraries, cell geometry, CDF values, spatial ROI boxes (inspect region), analog 1:N schematic↔layout maps (inspect crossprobe), offline PDK decks, and natively export & parity-check Spectre/SPICE netlists.',
+    cmd: 'vh inspect crossprobe vh_scratch_u3evxzn9 fc_ota_20m --inst XDUT.MNINP',
     out: `{
   "ok": true,
   "data": {
-    "oa_hash": "1a2ad119961e0939",
-    "consistency": {
-      "consistent": true, "oa_instances": 19, "matched_instances": 19,
-      "model_mismatches": [], "net_mismatches": [], "param_mismatches": []
+    "query": {
+      "input": "XDUT.MNINP",
+      "normalized": "MNINP",
+      "schematic_inst": { "name": "MNINP", "cell": "nch_lvt", "params": { "l": "1u", "w": "2u", "fingers": "6" } },
+      "layout_insts": [
+        { "name": "MNINP_A", "bbox": [21.605, 11.56, 25.795, 14.51] },
+        { "name": "MNINP_B", "bbox": [26.405, 4.76,  30.595, 7.71] }
+      ],
+      "connected_nets": ["X1", "gnd", "tail", "vinp"]
     }
   }
 }`,
@@ -266,6 +478,7 @@ async function init() {
   setupControlModeToggle();
   setupBranchWidget();
   setupPipelineWidget();
+  setupDesignReviewWidget();
   setupCliExplorer();
   setupLightbox();
   setupBibtexCopy();
@@ -403,6 +616,27 @@ function setupHeroStage(layoutData, waveforms) {
         ? 'fc_ota_20m — Orthogonal-Routed OA Schematic (19 devices, 15 nets, 5 pins)'
         : 'Cadence Virtuoso IC618 Live Schematic Editor — fc_ota_20m';
       document.querySelectorAll('[data-hero-sch]').forEach((b) => b.classList.toggle('active', b === btn));
+    });
+  });
+
+  // Hero Virtuoso GUI switch (AI Visual Grounding vs Clean Layout Canvas)
+  const heroGuiImg = document.getElementById('heroGuiImg');
+  const heroGuiBadge = document.getElementById('heroGuiBadge');
+  document.querySelectorAll('[data-hero-gui]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const m = btn.dataset.heroGui;
+      if (heroGuiImg) {
+        heroGuiImg.src = m === 'grounding' ? './assets/virtuoso_visual_grounding.png' : './assets/layout_virtuoso_gui.png';
+        heroGuiImg.dataset.caption = m === 'grounding'
+          ? 'Live Cadence Virtuoso IC618 — Non-destructive multi-color geCreateHilightSet highlights (IN+ Quad cyan, IN- Quad amber, Tail A/B green)'
+          : 'Live Cadence Virtuoso IC618 Layout Suite (1440×900 VNC stream) controlled via Virtuoso Harness';
+      }
+      if (heroGuiBadge) {
+        heroGuiBadge.textContent = m === 'grounding'
+          ? 'Real Cadence IC618 · Non-Destructive AI Visual Grounding'
+          : 'Real Cadence Virtuoso IC618 · Live Xtigervnc Stream';
+      }
+      document.querySelectorAll('[data-hero-gui]').forEach((b) => b.classList.toggle('active', b === btn));
     });
   });
 
@@ -708,6 +942,67 @@ function setupPipelineWidget() {
   stepsWrap.querySelectorAll('.pipe-node').forEach((n) =>
     n.addEventListener('click', () => select(Number(n.dataset.pipeIdx)))
   );
+  select(0);
+}
+
+function setupDesignReviewWidget() {
+  const rail = document.getElementById('reviewModeRail');
+  if (!rail) return;
+  const badge = document.getElementById('reviewModeBadge');
+  const title = document.getElementById('reviewModeTitle');
+  const desc = document.getElementById('reviewModeDesc');
+  const chips = document.getElementById('reviewModeChips');
+  const img = document.getElementById('reviewVisualImg');
+  const imgBadge = document.getElementById('reviewVisualBadge');
+  const simPill = document.getElementById('reviewSimPill');
+  const foot = document.getElementById('reviewVisualFoot');
+  const payloadLabel = document.getElementById('reviewPayloadLabel');
+  const cmdLine = document.getElementById('reviewCmdLine');
+  const jsonPre = document.getElementById('reviewJsonPre');
+  const copyBtn = document.getElementById('reviewCopyBtn');
+  let curCmd = '';
+
+  rail.innerHTML = REVIEW_MODES.map((m, idx) => `
+    <button type="button" role="tab" class="review-mode-btn ${idx === 0 ? 'active' : ''}" data-review-idx="${idx}">
+      <span class="rm-num">${m.num}</span>
+      <strong>${m.tabTitle}</strong>
+      <span class="rm-sub">${m.tabSub}</span>
+    </button>
+  `).join('');
+
+  const select = (idx) => {
+    const m = REVIEW_MODES[idx];
+    if (!m) return;
+    curCmd = m.cmd;
+    badge.textContent = m.badge;
+    title.textContent = m.title;
+    desc.textContent = m.desc;
+    chips.innerHTML = m.chips
+      .map((c) => `<span class="review-head-chip ${c.green ? 'green' : ''}">${c.text}</span>`)
+      .join('');
+    img.src = m.img;
+    img.alt = m.imgAlt;
+    img.dataset.caption = m.imgCaption;
+    imgBadge.textContent = m.imgBadge;
+    if (m.simPill) {
+      simPill.innerHTML = m.simPill;
+      simPill.style.display = 'inline-flex';
+    } else {
+      simPill.style.display = 'none';
+    }
+    foot.innerHTML = `<span>${m.footLeft}</span><span>${m.footRight}</span>`;
+    payloadLabel.textContent = m.payloadLabel;
+    cmdLine.textContent = m.cmd.startsWith('#') ? m.cmd : `$ ${m.cmd}`;
+    jsonPre.textContent = m.json;
+    rail.querySelectorAll('.review-mode-btn').forEach((b, i) => b.classList.toggle('active', i === idx));
+  };
+
+  rail.querySelectorAll('.review-mode-btn').forEach((btn) =>
+    btn.addEventListener('click', () => select(Number(btn.dataset.reviewIdx)))
+  );
+  if (copyBtn) {
+    copyBtn.addEventListener('click', () => copyText(curCmd, copyBtn));
+  }
   select(0);
 }
 

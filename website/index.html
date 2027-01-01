@@ -33,6 +33,7 @@
 
       <nav class="nav-links" aria-label="Primary">
         <a href="#architecture">Architecture</a>
+        <a href="#review">Design Review</a>
         <a href="#cli">CLI Protocol</a>
         <a href="#showcase">Case Study</a>
         <a href="#quickstart">Quick Start</a>
@@ -68,12 +69,12 @@
             <strong>Virtuoso Harness</strong> is an open-source runtime, structured CLI, and real-time
             <strong>Live Stage</strong> that equips any AI coding agent to design, simulate, lay out, and verify
             analog/mixed-signal ICs directly inside real <strong>Cadence Virtuoso</strong> (OpenAccess) and
-            <strong>Spectre</strong>—with Scratch-first isolation and zero-restart human takeover.
+            <strong>Spectre</strong>—with Scratch-first isolation, interactive multimodal design review, and zero-restart human editing.
           </p>
 
           <div class="hero-ctas">
-            <a class="btn btn-primary" href="#architecture">Explore Architecture</a>
-            <a class="btn btn-secondary" href="#showcase">See Reference Case Study</a>
+            <a class="btn btn-primary" href="#review">Interactive Design Review</a>
+            <a class="btn btn-secondary" href="#architecture">Explore Architecture</a>
           </div>
 
           <div class="install-box">
@@ -96,7 +97,7 @@
           <div class="trust-strip">
             <span class="trust-item">Any PDK / Any Process Node</span>
             <span class="trust-item">Zero Source Library Mutation</span>
-            <span class="trust-item">Native OA → Spectre Parity</span>
+            <span class="trust-item">Click-to-Ask &amp; Visual Grounding</span>
             <span class="trust-item">Local · SSH · Windows VMware</span>
           </div>
         </div>
@@ -173,15 +174,18 @@
               </div>
             </div>
 
-            <!-- Panel 4: Real Fullscreen Cadence Virtuoso IC618 Layout Capture -->
+            <!-- Panel 4: Real Fullscreen Cadence Virtuoso IC618 Layout & Visual Grounding Capture -->
             <div class="stage-panel" data-stage-panel="virtuoso">
               <div class="stage-img-wrap" data-zoomable>
-                <img src="./assets/layout_virtuoso_gui.png" alt="Live Cadence Virtuoso IC618 Layout Session" data-caption="Live Cadence Virtuoso IC618 Layout Suite (1440×900 VNC stream) controlled via Virtuoso Harness" />
-                <div class="stage-overlay-badge">Real Cadence Virtuoso IC618 · Live Xtigervnc Stream</div>
+                <img id="heroGuiImg" src="./assets/virtuoso_visual_grounding.png" alt="Live Cadence Virtuoso IC618 AI Visual Grounding Highlights" data-caption="Live Cadence Virtuoso IC618 — Non-destructive multi-color geCreateHilightSet highlights (IN+ Quad cyan, IN- Quad amber, Tail A/B green)" />
+                <div id="heroGuiBadge" class="stage-overlay-badge">Real Cadence IC618 · Non-Destructive AI Visual Grounding</div>
               </div>
               <div class="stage-toolbar">
-                <span>Native OA PCell Placement, Guard Taps &amp; M1–M3 Routing</span>
-                <span>Click to zoom</span>
+                <div class="mini-pills">
+                  <button type="button" class="mini-pill active" data-hero-gui="grounding">AI Visual Grounding ✨</button>
+                  <button type="button" class="mini-pill" data-hero-gui="layout">Clean Layout Canvas</button>
+                </div>
+                <span>geCreateHilightSet · 0 OA mutation</span>
               </div>
             </div>
 
@@ -260,7 +264,8 @@
                 <div class="arch-chip">Cadence Virtuoso <span>OA / SKILL</span></div>
                 <div class="arch-chip">Spectre / OCEAN <span>PSF / MC</span></div>
                 <div class="arch-chip">KLayout / Calibre <span>GDS / LVS</span></div>
-                <div class="arch-chip">Live Stage VNC <span>Human ⇄ AI</span></div>
+                <div class="arch-chip">Live Stage VNC <span>RFB Gate</span></div>
+                <div class="arch-chip">Visual Grounding <span>1:N Probe</span></div>
               </div>
             </div>
           </div>
@@ -293,15 +298,15 @@
             </div>
           </div>
 
-          <!-- Card 2: Live Stage + Zero-Restart Takeover -->
+          <!-- Card 2: Live Stage + Decoupled Read-Only Click-to-Ask & Human Edit -->
           <div class="bento-card span-5">
             <span class="bento-tag">02 · Real-Time Co-Design</span>
-            <h3>Live Stage &amp; Zero-Restart Human Takeover</h3>
+            <h3>Read-Only Click-to-Ask &amp; Zero-Restart Human Edit</h3>
             <p>
-              Watch agents build schematics, place PCells, and render Bode plots inside a live Virtuoso Xtigervnc canvas
-              right beside the conversation. Need to tweak a placement by hand? Click <strong>Take Control</strong>—mouse
-              input and native Cadence bindkeys (<code class="mono">f</code>, <code class="mono">m</code>,
-              <code class="mono">w</code>, <code class="mono">Shift+F</code>) forward live with zero daemon restart.
+              Zoom, pan, and click any device directly on the live Virtuoso canvas—Cadence <code class="mono">?mode "r"</code>
+              plus a Host-side RFB key whitelist keeps OA strictly read-only while floating an instant <strong>Ask AI / Cross-Probe</strong>
+              pill without blocking AI writes. Need to modify layout by hand? Click <strong>Edit in Virtuoso</strong> for full
+              native bindkeys (<code class="mono">m</code>, <code class="mono">w</code>, <code class="mono">u</code>) and optional handback-on-send.
             </p>
             <div style="margin-top:auto;border-radius:10px;overflow:hidden;border:1px solid var(--border-subtle);cursor:zoom-in" data-zoomable>
               <img src="./assets/teaser.jpg" alt="Virtuoso Harness Live Stage Overview" data-caption="Virtuoso Harness — AI-Native Runtime & Real-Time Live Stage" style="width:100%;display:block" />
@@ -343,6 +348,77 @@
               VMware EDA VMs), while researchers and power users attach the same 9-command <code class="mono">vh</code>
               CLI &amp; <code class="mono">SKILL.md</code> to Claude Code, Codex, or Cursor.
             </p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ====================================================================
+         Section 1.5: Interactive Design Review (Hybrid OA/PSF + Multimodal)
+         ==================================================================== -->
+    <section id="review" class="section">
+      <div class="container">
+        <div class="section-header">
+          <div class="section-kicker">Interactive Design Review · Human ⇄ AI Co-Design</div>
+          <h2 class="section-title">Point at Any Transistor, Region, or Waveform—Get Visually Grounded Answers</h2>
+          <p class="section-desc">
+            Pure-vision GUI agents hallucinate tiny device labels and cannot reliably map split layout fingers back to schematics.
+            Virtuoso Harness pairs a <strong>structured OA / PSF data backbone</strong> (exact instances, CDF params, 1:N split maps,
+            micron bboxes, numerical waveform deltas) with <strong>high-DPI local PNG crops</strong> for multimodal reasoning—and lets
+            the AI highlight findings right back inside Cadence Virtuoso without dirtying OA.
+          </p>
+        </div>
+
+        <div class="review-showcase">
+          <div id="reviewModeRail" class="review-rail" role="tablist" aria-label="Interactive Design Review Modes"></div>
+
+          <div class="review-stage">
+            <div class="review-stage-head">
+              <div>
+                <span id="reviewModeBadge" class="bento-tag" style="margin-bottom:4px"></span>
+                <h3 id="reviewModeTitle"></h3>
+                <p id="reviewModeDesc"></p>
+              </div>
+              <div id="reviewModeChips" class="review-head-chips"></div>
+            </div>
+
+            <div class="review-stage-grid">
+              <div class="review-visual-card">
+                <div class="review-visual-wrap" data-zoomable>
+                  <img id="reviewVisualImg" src="./assets/virtuoso_visual_grounding.png" alt="Interactive Design Review preview" />
+                  <div id="reviewVisualBadge" class="stage-overlay-badge"></div>
+                  <div id="reviewSimPill" class="review-sim-pill" style="display:none"></div>
+                </div>
+                <div id="reviewVisualFoot" class="review-visual-foot"></div>
+              </div>
+
+              <div class="review-payload-card">
+                <div class="review-payload-head">
+                  <span id="reviewPayloadLabel" class="mono"></span>
+                  <button id="reviewCopyBtn" type="button" class="copy-btn">Copy</button>
+                </div>
+                <div class="review-cmd-bar"><code id="reviewCmdLine"></code></div>
+                <pre id="reviewJsonPre" class="review-json"></pre>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="review-pillars">
+          <div class="review-pillar">
+            <div class="review-pillar-kicker">Structured Backbone</div>
+            <strong>Zero OCR Hallucination</strong>
+            <p>Exact <code class="mono">geGetSelSet</code> CDF parameters, <code class="mono">dbGetOverlaps</code> micron queries, sibling-schematic net enrichment, and PSF slice statistics give LLMs ground truth.</p>
+          </div>
+          <div class="review-pillar">
+            <div class="review-pillar-kicker">Multimodal Vision</div>
+            <strong>High-DPI Local PNG Crops</strong>
+            <p>Every dragged region or A/B waveform slice automatically saves a crisp 2× crop under <code class="mono">.vh_cache/</code> so multimodal models see symmetry, guard rings, routing density, and ringing directly.</p>
+          </div>
+          <div class="review-pillar">
+            <div class="review-pillar-kicker">Zero-Friction Control</div>
+            <strong>Read-Only Click vs. Human Edit</strong>
+            <p>Browse and click-to-ask in <code class="mono">?mode "r"</code> without holding <code class="mono">E_LOCK</code>—AI edits right away. During manual editing, an optional checkbox hands control back automatically on send.</p>
           </div>
         </div>
       </div>
