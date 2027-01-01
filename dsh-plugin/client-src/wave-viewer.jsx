@@ -507,7 +507,7 @@ function triggerDownload(blob, filename) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-export function InteractiveWaveViewport({ sessionId, store, waveSpec, onShowPng }) {
+export function InteractiveWaveViewport({ sessionId, store, waveSpec, onShowPng, onAskWaveform }) {
   const { lang, t } = useMemo(() => getTranslator(), []);
   const panelsWrapRef = useRef(null);
   const [data, setData] = useState(null);
@@ -656,11 +656,11 @@ export function InteractiveWaveViewport({ sessionId, store, waveSpec, onShowPng 
     triggerDownload(new Blob([rows.join('\n') + '\n'], { type: 'text/csv;charset=utf-8' }), `${safeName}.csv`);
   }, [visibleTraces, themedTraces, isFreq, activeMode, xDomain, activeLogX, linearAxis.unit, data?.analysis]);
 
-  const handleExportPng = useCallback(async () => {
+  const renderPanelsCanvas = useCallback(async () => {
     const wrap = panelsWrapRef.current;
-    if (!wrap || typeof document === 'undefined') return;
+    if (!wrap || typeof document === 'undefined') return null;
     const svgs = [...wrap.querySelectorAll('svg.vh-wave-svg')];
-    if (!svgs.length) return;
+    if (!svgs.length) return null;
     const scale = 2;
     const width = 940;
     const headerH = 38;
@@ -673,7 +673,7 @@ export function InteractiveWaveViewport({ sessionId, store, waveSpec, onShowPng 
     canvas.width = width * scale;
     canvas.height = totalH * scale;
     const ctx2d = canvas.getContext('2d');
-    if (!ctx2d) return;
+    if (!ctx2d) return null;
     ctx2d.scale(scale, scale);
     ctx2d.fillStyle = pal.bg;
     ctx2d.fillRect(0, 0, width, totalH);
@@ -698,11 +698,162 @@ export function InteractiveWaveViewport({ sessionId, store, waveSpec, onShowPng 
       }
       yOff += panelHeights[i];
     }
+    return canvas;
+  }, [pal, data?.analysis, lang]);
+
+  const handleExportPng = useCallback(async () => {
+    const canvas = await renderPanelsCanvas();
+    if (!canvas) return;
     const safeName = String(data?.analysis || 'waveform').replace(/[^A-Za-z0-9_.-]+/g, '_');
     canvas.toBlob((blob) => {
       if (blob) triggerDownload(blob, `${safeName}.png`);
     }, 'image/png');
-  }, [pal, data?.analysis, lang]);
+  }, [renderPanelsCanvas, data?.analysis]);
+
+  const handleAskSlice = useCallback(async () => {
+    if (typeof onAskWaveform !== 'function' || !data) return;
+    const hasBothCursors = cursorA !== null && cursorB !== null;
+    const sliceSource = hasBothCursors ? 'cursors_ab' : zoomDomain ? 'zoom_window' : 'full_view';
+    const [raw0, raw1] = hasBothCursors
+      ? [Math.min(cursorA, cursorB), Math.max(cursorA, cursorB)]
+      : xDomain;
+    const xUnit = isFreq ? 'Hz' : 's';
+    const tracesOut = [];
+    const activeTraces = visibleTraces.length ? visibleTraces : themedTraces;
+    for (const tr of activeTraces.slice(0, 8)) {
+      if (activeMode === 'bode' || activeMode === 'mag' || activeMode === 'phase') {
+        const db0 = sampleAt(tr.x_db, tr.mag_db, raw0, activeLogX);
+        const db1 = sampleAt(tr.x_db, tr.mag_db, raw1, activeLogX);
+        const ph0 = sampleAt(tr.x_phase, tr.phase_deg, raw0, activeLogX);
+        const ph1 = sampleAt(tr.x_phase, tr.phase_deg, raw1, activeLogX);
+        let minDb = Infinity;
+        let maxDb = -Infinity;
+        let minPh = Infinity;
+        let maxPh = -Infinity;
+        for (let i = 0; i < (tr.x_db?.length || 0); i += 1) {
+          const x = tr.x_db[i];
+          const y = tr.mag_db[i];
+          if (x >= raw0 && x <= raw1 && Number.isFinite(y)) {
+            if (y < minDb) minDb = y;
+            if (y > maxDb) maxDb = y;
+          }
+        }
+        for (let i = 0; i < (tr.x_phase?.length || 0); i += 1) {
+          const x = tr.x_phase[i];
+          const y = tr.phase_deg[i];
+          if (x >= raw0 && x <= raw1 && Number.isFinite(y)) {
+            if (y < minPh) minPh = y;
+            if (y > maxPh) maxPh = y;
+          }
+        }
+        tracesOut.push({
+          signal: tr.name,
+          mag_start_db: db0 !== null ? Number(db0.toFixed(3)) : null,
+          mag_end_db: db1 !== null ? Number(db1.toFixed(3)) : null,
+          delta_db: db0 !== null && db1 !== null ? Number((db1 - db0).toFixed(3)) : null,
+          mag_min_db: Number.isFinite(minDb) ? Number(minDb.toFixed(3)) : null,
+          mag_max_db: Number.isFinite(maxDb) ? Number(maxDb.toFixed(3)) : null,
+          phase_start_deg: ph0 !== null ? Number(ph0.toFixed(2)) : null,
+          phase_end_deg: ph1 !== null ? Number(ph1.toFixed(2)) : null,
+          delta_phase_deg: ph0 !== null && ph1 !== null ? Number((ph1 - ph0).toFixed(2)) : null,
+          phase_min_deg: Number.isFinite(minPh) ? Number(minPh.toFixed(2)) : null,
+          phase_max_deg: Number.isFinite(maxPh) ? Number(maxPh.toFixed(2)) : null,
+        });
+      } else {
+        const y0 = sampleAt(tr.x_lin, tr.linear, raw0, activeLogX);
+        const y1 = sampleAt(tr.x_lin, tr.linear, raw1, activeLogX);
+        let minY = Infinity;
+        let maxY = -Infinity;
+        let xAtMax = null;
+        let xAtMin = null;
+        for (let i = 0; i < (tr.x_lin?.length || 0); i += 1) {
+          const x = tr.x_lin[i];
+          const y = tr.linear[i];
+          if (x >= raw0 && x <= raw1 && Number.isFinite(y)) {
+            if (y < minY) {
+              minY = y;
+              xAtMin = x;
+            }
+            if (y > maxY) {
+              maxY = y;
+              xAtMax = x;
+            }
+          }
+        }
+        const deltaY = y0 !== null && y1 !== null ? y1 - y0 : null;
+        let overshootPct = null;
+        if (deltaY !== null && Math.abs(deltaY) > 1e-9 && Number.isFinite(maxY) && Number.isFinite(minY)) {
+          const os = deltaY > 0 ? (maxY - y1) / deltaY : (y1 - minY) / Math.abs(deltaY);
+          overshootPct = Number((Math.max(0, os) * 100).toFixed(2));
+        }
+        tracesOut.push({
+          signal: tr.name,
+          unit: linearAxis.unit || '',
+          y_start: y0,
+          y_end: y1,
+          delta_y: deltaY,
+          y_min: Number.isFinite(minY) ? minY : null,
+          y_max: Number.isFinite(maxY) ? maxY : null,
+          pk_pk: Number.isFinite(minY) && Number.isFinite(maxY) ? maxY - minY : null,
+          x_at_min: xAtMin,
+          x_at_max: xAtMax,
+          ...(overshootPct !== null ? { overshoot_pct: overshootPct } : {}),
+        });
+      }
+    }
+    let cropDataUrl = null;
+    try {
+      const canvas = await renderPanelsCanvas();
+      if (canvas) cropDataUrl = canvas.toDataURL('image/png');
+    } catch {
+      cropDataUrl = null;
+    }
+    const rangeLabel = `${fmtEng(raw0, xUnit, 3)} → ${fmtEng(raw1, xUnit, 3)}`;
+    let deltaSummary = `Δ${isFreq ? 'f' : 't'}=${fmtEng(raw1 - raw0, xUnit, 3)}`;
+    const t0 = tracesOut[0];
+    if (t0) {
+      if (t0.delta_db !== undefined && t0.delta_db !== null) {
+        deltaSummary += ` · ΔdB=${t0.delta_db} dB · Δφ=${t0.delta_phase_deg ?? 0}°`;
+      } else if (t0.pk_pk !== undefined && t0.pk_pk !== null) {
+        deltaSummary += ` · Pk-Pk=${fmtEng(t0.pk_pk, linearAxis.unit, 3)}`;
+        if (t0.overshoot_pct !== undefined && t0.overshoot_pct > 0) {
+          deltaSummary += ` · OS=${t0.overshoot_pct}%`;
+        }
+      }
+    }
+    onAskWaveform({
+      cropDataUrl,
+      context: {
+        run_id: waveSpec?.runId || null,
+        analysis: data.analysis || null,
+        active_mode: activeMode,
+        slice_source: sliceSource,
+        x_unit: xUnit,
+        x_range: [raw0, raw1],
+        range_label: rangeLabel,
+        delta_summary: deltaSummary,
+        cursor_a: cursorA,
+        cursor_b: cursorB,
+        traces: tracesOut,
+        global_metrics: data.metrics || {},
+      },
+    });
+  }, [
+    onAskWaveform,
+    data,
+    cursorA,
+    cursorB,
+    zoomDomain,
+    xDomain,
+    isFreq,
+    visibleTraces,
+    themedTraces,
+    activeMode,
+    activeLogX,
+    linearAxis.unit,
+    renderPanelsCanvas,
+    waveSpec?.runId,
+  ]);
 
   if (loading) {
     return (
@@ -849,6 +1000,16 @@ export function InteractiveWaveViewport({ sessionId, store, waveSpec, onShowPng 
               {t.waveClearCursors}
             </button>
           )}
+          {onAskWaveform && (
+            <button
+              type="button"
+              className="vh-wave-btn vh-wave-btn-ask"
+              title={t.btnAskWaveSliceTitle}
+              onClick={() => void handleAskSlice()}
+            >
+              {t.btnAskWaveSlice}
+            </button>
+          )}
           <button type="button" className="vh-wave-btn" onClick={handleExportPng}>
             {t.waveExportPng}
           </button>
@@ -944,6 +1105,17 @@ export function InteractiveWaveViewport({ sessionId, store, waveSpec, onShowPng 
                 ? ` · ΔdB=${(cB.db - cA.db).toFixed(2)} dB · Δφ=${((cB.ph || 0) - (cA.ph || 0)).toFixed(1)}°`
                 : ` · Δy=${fmtEng((cB.y || 0) - (cA.y || 0), linearAxis.unit, 4)}`}
             </span>
+          )}
+          {onAskWaveform && (
+            <button
+              type="button"
+              className="vh-wave-btn vh-wave-btn-ask"
+              style={{ marginLeft: 'auto' }}
+              title={t.btnAskWaveSliceTitle}
+              onClick={() => void handleAskSlice()}
+            >
+              {t.btnAskWaveSlice}
+            </button>
           )}
         </div>
       )}

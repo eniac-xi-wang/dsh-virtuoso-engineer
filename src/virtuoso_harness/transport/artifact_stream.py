@@ -1,10 +1,28 @@
 """Receive PNGs or temporarily spool gzip GDS for client-side rendering."""
 
+import json
 import re
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
 from ..core.protocol import HarnessError
+
+_META_KEYS = (
+    "lib",
+    "cell",
+    "view",
+    "width",
+    "height",
+    "roi",
+    "plot_px",
+    "theme",
+    "top",
+    "dbu",
+    "layers",
+    "run_id",
+    "analysis",
+    "signals",
+)
 
 
 def receive(stream, data):
@@ -37,3 +55,9 @@ def receive(stream, data):
         finally:
             temp.unlink(missing_ok=True)
     data["local_path"] = str(target)
+    meta = {k: data[k] for k in _META_KEYS if k in data and data[k] is not None}
+    if meta:
+        try:
+            (cache / f"{name}.meta.json").write_text(json.dumps(meta), encoding="utf-8")
+        except OSError:
+            pass

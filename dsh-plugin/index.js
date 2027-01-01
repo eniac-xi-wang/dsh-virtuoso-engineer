@@ -415,6 +415,114 @@ export function apply(ctx, config = {}) {
             });
             return { ok: true, value: snap };
           }
+          if (endpoint === 'getSelection') {
+            const data = await service.getSelection(sessionId);
+            return { ok: true, value: data };
+          }
+          if (endpoint === 'highlight') {
+            const data = await service.highlight(sessionId, {
+              lib: body.lib,
+              cell: body.cell,
+              view: body.view,
+              items: body.items,
+              inst: body.inst,
+              net: body.net,
+              bbox: body.bbox,
+              color: body.color,
+              label: body.label,
+              append: Boolean(body.append),
+              zoom: Boolean(body.zoom),
+              crossProbe: Boolean(body.crossProbe),
+              clear: Boolean(body.clear),
+            });
+            return { ok: true, value: data };
+          }
+          if (endpoint === 'clearHighlight') {
+            const data = await service.clearHighlight(sessionId, {
+              lib: body.lib,
+              cell: body.cell,
+              view: body.view,
+              crossProbe: body.crossProbe !== false,
+            });
+            return { ok: true, value: data };
+          }
+          if (endpoint === 'queryRegion') {
+            const data = await service.queryRegion(sessionId, {
+              lib: body.lib,
+              cell: body.cell,
+              view: body.view,
+              bbox: body.bbox,
+            });
+            return { ok: true, value: data };
+          }
+          if (endpoint === 'crossProbe') {
+            const data = await service.crossProbe(sessionId, {
+              lib: body.lib,
+              cell: body.cell,
+              inst: body.inst,
+              net: body.net,
+              view: body.view,
+              highlight: body.highlight !== false,
+              zoom: body.zoom !== false,
+              color: body.color || 'cyan',
+            });
+            return { ok: true, value: data };
+          }
+          if (endpoint === 'askReview') {
+            const mode = String(body.mode || 'review').trim();
+            const question = String(body.question || '').trim();
+            if (!question) {
+              return makeRpcError('virtuoso/invalid-prompt', 'Question is empty');
+            }
+            let cropInfo = null;
+            if (typeof body.cropDataUrl === 'string' && body.cropDataUrl.startsWith('data:image/png;base64,')) {
+              try {
+                cropInfo = service.saveReviewCrop(sessionId, {
+                  dataUrl: body.cropDataUrl,
+                  prefix: mode,
+                });
+              } catch {
+                cropInfo = null;
+              }
+            }
+            const ctxObj = body.context && typeof body.context === 'object' ? body.context : {};
+            const lines = [
+              `[Interactive Design Review — ${mode}]`,
+              `User question: ${question}`,
+            ];
+            if (cropInfo?.path) {
+              lines.push(
+                `Visual crop PNG: ${cropInfo.path}`,
+                `(Multimodal visual evidence saved locally; inspect this PNG directly with your file-reading tool AND verify against the structured OA/PSF data below.)`,
+              );
+            }
+            if (Object.keys(ctxObj).length > 0) {
+              let serialized = '';
+              try {
+                serialized = JSON.stringify(ctxObj, null, 2);
+                if (serialized.length > 10000) {
+                  serialized = serialized.slice(0, 10000) + '\n... (truncated)';
+                }
+              } catch {
+                serialized = String(ctxObj);
+              }
+              lines.push(`Structured context:\n\`\`\`json\n${serialized}\n\`\`\``);
+            }
+            lines.push(
+              `Guidance: Answer concisely in Cadence IC designer language. When referencing specific devices, nets, or layout regions, call \`virtuoso_stage_highlight\` (with \`cross_probe: true\` when helpful) so the user immediately sees them highlighted on Live Stage and Virtuoso.`,
+            );
+            const fullText = lines.join('\n\n');
+            const delivered = await sendNotice(sessionId, fullText);
+            return {
+              ok: true,
+              value: {
+                delivered,
+                needFirstMessage: !delivered,
+                suggestedPrompt: fullText,
+                cropPath: cropInfo?.path || null,
+              },
+            };
+          }
           if (endpoint === 'artifact') {
             const art = service.readArtifact(sessionId, body.artifactId);
             if (!art) return makeRpcError('virtuoso/not-found', 'Artifact not found');

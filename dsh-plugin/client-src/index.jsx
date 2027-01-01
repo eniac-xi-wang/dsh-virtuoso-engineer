@@ -11,6 +11,11 @@ import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExtern
 import RFB from '@novnc/novnc';
 import { InteractiveWaveViewport } from './wave-viewer.jsx';
 import {
+  HighlightSvgOverlay,
+  ReviewComposerBar,
+  matchHighlightsForMeta,
+} from './review-composer.jsx';
+import {
   DoctorOverlay,
   DraftManagerOverlay,
   LibraryBrowserOverlay,
@@ -48,6 +53,7 @@ const EMPTY_STATE = Object.freeze({
   stageMode: 'auto',
   activeStageKind: 'virtuoso',
   frames: [],
+  highlights: {},
 });
 
 /**
@@ -436,6 +442,40 @@ function createVirtuosoClientStore(ctx) {
 
     async runDoctor(sessionId) {
       return rpc('doctor', { sessionId: String(sessionId || 'default') });
+    },
+
+    async getSelection(sessionId) {
+      return rpc('getSelection', { sessionId: String(sessionId || 'default') });
+    },
+
+    async highlight(sessionId, opts) {
+      const entry = getEntry(sessionId);
+      const res = await rpc('highlight', { sessionId: entry.sessionId, ...(opts || {}) });
+      if (res?.state) publish(entry, res.state);
+      return res;
+    },
+
+    async clearHighlight(sessionId, opts) {
+      const entry = getEntry(sessionId);
+      const res = await rpc('clearHighlight', { sessionId: entry.sessionId, ...(opts || {}) });
+      if (res?.state) publish(entry, res.state);
+      return res;
+    },
+
+    async queryRegion(sessionId, opts) {
+      return rpc('queryRegion', { sessionId: String(sessionId || 'default'), ...(opts || {}) });
+    },
+
+    async crossProbe(sessionId, opts) {
+      const entry = getEntry(sessionId);
+      const res = await rpc('crossProbe', { sessionId: entry.sessionId, ...(opts || {}) });
+      if (res?.state) publish(entry, res.state);
+      return res;
+    },
+
+    async askReview(sessionId, opts) {
+      const entry = getEntry(sessionId);
+      return rpc('askReview', { sessionId: entry.sessionId, ...(opts || {}) });
     },
 
     async getArtifact(sessionId, artifactId) {
@@ -1623,6 +1663,8 @@ function VirtuosoVncViewport({
   connectEpoch,
   onReconnect,
   onTakeOver,
+  regionMode = false,
+  onRegionCaptured,
 }) {
   const { lang, t } = useMemo(() => getTranslator(), []);
   const hostRef = useRef(null);
@@ -1631,6 +1673,7 @@ function VirtuosoVncViewport({
   const [connState, setConnState] = useState('connecting');
   const [connDetail, setConnDetail] = useState('');
   const [watchToast, setWatchToast] = useState(false);
+  const [dragBox, setDragBox] = useState(null);
 
   useEffect(() => {
     if (!visible) return undefined;
@@ -1711,10 +1754,73 @@ function VirtuosoVncViewport({
   }, []);
 
   const handleWatchInteractAttempt = () => {
-    if (isHuman || connState !== 'connected') return;
+    if (isHuman || regionMode || connState !== 'connected') return;
     setWatchToast(true);
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
     toastTimerRef.current = setTimeout(() => setWatchToast(false), 4500);
+  };
+
+  const handleRegionDown = (e) => {
+    if (!regionMode || e.button !== 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const rect = e.currentTarget.getBoundingClientRect();
+    const x = Math.max(0, Math.min(rect.width, e.clientX - rect.left));
+    const y = Math.max(0, Math.min(rect.height, e.clientY - rect.top));
+    setDragBox({ x0: x, y0: y, x1: x, y1: y, rect });
+  };
+
+  const handleRegionMove = (e) => {
+    if (!dragBox) return;
+    e.preventDefault();
+    const rect = dragBox.rect;
+    const x = Math.max(0, Math.min(rect.width, e.clientX - rect.left));
+    const y = Math.max(0, Math.min(rect.height, e.clientY - rect.top));
+    setDragBox((prev) => (prev ? { ...prev, x1: x, y1: y } : null));
+  };
+
+  const handleRegionUp = () => {
+    if (!dragBox) return;
+    const box = dragBox;
+    setDragBox(null);
+    const left = Math.min(box.x0, box.x1);
+    const top = Math.min(box.y0, box.y1);
+    const w = Math.abs(box.x1 - box.x0);
+    const h = Math.abs(box.y1 - box.y0);
+    if (w < 12 || h < 12) return;
+    const canvas = hostRef.current?.querySelector('canvas');
+    let cropDataUrl = null;
+    let cropPx = { w: Math.round(w), h: Math.round(h) };
+    if (canvas && canvas.width > 0 && canvas.height > 0) {
+      try {
+        const cRect = canvas.getBoundingClientRect();
+        const oRect = box.rect;
+        const absX1 = oRect.left + left;
+        const absY1 = oRect.top + top;
+        const absX2 = absX1 + w;
+        const absY2 = absY1 + h;
+        const sx1 = Math.max(0, Math.min(canvas.width, ((absX1 - cRect.left) / cRect.width) * canvas.width));
+        const sy1 = Math.max(0, Math.min(canvas.height, ((absY1 - cRect.top) / cRect.height) * canvas.height));
+        const sx2 = Math.max(0, Math.min(canvas.width, ((absX2 - cRect.left) / cRect.width) * canvas.width));
+        const sy2 = Math.max(0, Math.min(canvas.height, ((absY2 - cRect.top) / cRect.height) * canvas.height));
+        const sw = Math.round(sx2 - sx1);
+        const sh = Math.round(sy2 - sy1);
+        if (sw >= 8 && sh >= 8) {
+          const off = document.createElement('canvas');
+          off.width = sw;
+          off.height = sh;
+          const ctx2d = off.getContext('2d');
+          if (ctx2d) {
+            ctx2d.drawImage(canvas, Math.round(sx1), Math.round(sy1), sw, sh, 0, 0, sw, sh);
+            cropDataUrl = off.toDataURL('image/png');
+            cropPx = { x: Math.round(sx1), y: Math.round(sy1), w: sw, h: sh };
+          }
+        }
+      } catch {
+        cropDataUrl = null;
+      }
+    }
+    onRegionCaptured?.({ cropDataUrl, cropPx });
   };
 
   return (
@@ -1724,7 +1830,29 @@ function VirtuosoVncViewport({
       onMouseDownCapture={handleWatchInteractAttempt}
     >
       <div ref={hostRef} className="vh-vnc-canvas" />
-      {connState === 'connected' && !isHuman && !watchToast && (
+      {connState === 'connected' && regionMode && (
+        <div
+          className="vh-region-capture"
+          onMouseDown={handleRegionDown}
+          onMouseMove={handleRegionMove}
+          onMouseUp={handleRegionUp}
+          onMouseLeave={handleRegionUp}
+        >
+          <div className="vh-region-hint">{t.reviewRegionHint}</div>
+          {dragBox && (
+            <div
+              className="vh-region-box"
+              style={{
+                left: Math.min(dragBox.x0, dragBox.x1),
+                top: Math.min(dragBox.y0, dragBox.y1),
+                width: Math.abs(dragBox.x1 - dragBox.x0),
+                height: Math.abs(dragBox.y1 - dragBox.y0),
+              }}
+            />
+          )}
+        </div>
+      )}
+      {connState === 'connected' && !isHuman && !regionMode && !watchToast && (
         <div className="vh-vnc-overlay">{t.watchOverlayHint}</div>
       )}
       {connState === 'connected' && !isHuman && watchToast && (
@@ -1763,8 +1891,8 @@ function VirtuosoVncViewport({
   );
 }
 
-/** Structured Design Review Card (Spec Scorecard + OP Tables + Clickable Virtuoso Focus) */
-function ReviewCardViewport({ sessionId, store, card, defaultFocus, onFocused }) {
+/** Structured Design Review Card (Spec Scorecard + OP Tables + Clickable Cross-Probe Focus) */
+function ReviewCardViewport({ sessionId, store, card, defaultFocus, onFocused, onCrossProbed }) {
   const { lang, t } = useMemo(() => getTranslator(), []);
   const [focusBusy, setFocusBusy] = useState('');
   const [focusErr, setFocusErr] = useState(null);
@@ -1795,6 +1923,25 @@ function ReviewCardViewport({ sessionId, store, card, defaultFocus, onFocused })
     setFocusBusy(busyKey || instName || '__view__');
     setFocusErr(null);
     try {
+      if (instName && !(Array.isArray(bbox) && bbox.length === 4)) {
+        // Use analog 1:N Cross-Probing when clicking a device name (handles XDUT.MNINP -> MNINP_A/B!)
+        try {
+          const cp = await store.crossProbe(sessionId, {
+            lib: focusLib,
+            cell: focusCell,
+            inst: instName,
+            view: focusView,
+            highlight: true,
+            zoom: true,
+          });
+          if (cp?.crossprobe?.query?.matched) {
+            onCrossProbed?.(cp.crossprobe);
+            return;
+          }
+        } catch {
+          // Fall back cleanly to plain focusView on older daemons
+        }
+      }
       await store.focusView(sessionId, {
         lib: focusLib,
         cell: focusCell,
@@ -1943,13 +2090,28 @@ function ReviewCardViewport({ sessionId, store, card, defaultFocus, onFocused })
 }
 
 /** Auto-pushed PNG / Review Card / Interactive Wave / Friendly Starter Stage */
-function ArtifactViewport({ sessionId, store, frame, defaultFocus, onFocused }) {
+function ArtifactViewport({
+  sessionId,
+  store,
+  frame,
+  defaultFocus,
+  highlights,
+  regionMode = false,
+  onToggleRegionMode,
+  onClearHighlights,
+  onRegionCaptured,
+  onAskWaveform,
+  onFocused,
+  onCrossProbed,
+}) {
   const { lang, t } = useMemo(() => getTranslator(), []);
+  const imgRef = useRef(null);
   const [imgData, setImgData] = useState(null);
   const [zoom, setZoom] = useState('fit');
   const [loadErr, setLoadErr] = useState(null);
   const [preferInteractive, setPreferInteractive] = useState(true);
   const [starterTip, setStarterTip] = useState(null);
+  const [dragBox, setDragBox] = useState(null);
 
   const waveSpec =
     frame?.waveSpec ||
@@ -2040,6 +2202,7 @@ function ArtifactViewport({ sessionId, store, frame, defaultFocus, onFocused }) 
         card={frame.card}
         defaultFocus={defaultFocus}
         onFocused={onFocused}
+        onCrossProbed={onCrossProbed}
       />
     );
   }
@@ -2051,19 +2214,133 @@ function ArtifactViewport({ sessionId, store, frame, defaultFocus, onFocused }) 
         store={store}
         waveSpec={waveSpec}
         onShowPng={frame.kind === 'artifact' ? () => setPreferInteractive(false) : null}
+        onAskWaveform={onAskWaveform}
       />
     );
   }
 
   if (frame.kind === 'artifact') {
+    const meta = frame.metadata || {};
+    const matchedHighlights = matchHighlightsForMeta(highlights, {
+      lib: meta.lib || defaultFocus?.lib || '',
+      cell: meta.cell || meta.top || defaultFocus?.cell || '',
+      view:
+        meta.view ||
+        (frame.subkind === 'layout'
+          ? 'layout'
+          : frame.subkind === 'schematic'
+            ? 'schematic'
+            : ''),
+    });
     const imgStyle =
       zoom === 'fit'
         ? { maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' }
         : { width: `${zoom}%`, height: 'auto' };
+
+    const handleArtDown = (e) => {
+      if (!regionMode || e.button !== 0) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const rect = e.currentTarget.getBoundingClientRect();
+      const x = Math.max(0, Math.min(rect.width, e.clientX - rect.left));
+      const y = Math.max(0, Math.min(rect.height, e.clientY - rect.top));
+      setDragBox({ x0: x, y0: y, x1: x, y1: y, rect });
+    };
+
+    const handleArtMove = (e) => {
+      if (!dragBox) return;
+      e.preventDefault();
+      const rect = dragBox.rect;
+      const x = Math.max(0, Math.min(rect.width, e.clientX - rect.left));
+      const y = Math.max(0, Math.min(rect.height, e.clientY - rect.top));
+      setDragBox((prev) => (prev ? { ...prev, x1: x, y1: y } : null));
+    };
+
+    const handleArtUp = () => {
+      if (!dragBox) return;
+      const box = dragBox;
+      setDragBox(null);
+      const left = Math.min(box.x0, box.x1);
+      const top = Math.min(box.y0, box.y1);
+      const w = Math.abs(box.x1 - box.x0);
+      const h = Math.abs(box.y1 - box.y0);
+      if (w < 10 || h < 10) return;
+      const img = imgRef.current;
+      if (!img || !img.naturalWidth || !img.naturalHeight) return;
+      const dispW = box.rect.width || img.clientWidth;
+      const dispH = box.rect.height || img.clientHeight;
+      const sx1 = Math.max(0, (left / dispW) * img.naturalWidth);
+      const sy1 = Math.max(0, (top / dispH) * img.naturalHeight);
+      const sx2 = Math.min(img.naturalWidth, ((left + w) / dispW) * img.naturalWidth);
+      const sy2 = Math.min(img.naturalHeight, ((top + h) / dispH) * img.naturalHeight);
+      const sw = Math.max(1, Math.round(sx2 - sx1));
+      const sh = Math.max(1, Math.round(sy2 - sy1));
+
+      let cropDataUrl = null;
+      try {
+        const off = document.createElement('canvas');
+        off.width = sw;
+        off.height = sh;
+        const ctx2d = off.getContext('2d');
+        if (ctx2d) {
+          ctx2d.drawImage(img, Math.round(sx1), Math.round(sy1), sw, sh, 0, 0, sw, sh);
+          cropDataUrl = off.toDataURL('image/png');
+        }
+      } catch {
+        cropDataUrl = null;
+      }
+
+      // Compute exact OA micron bbox if roi + plot_px are present
+      let oaBbox = null;
+      const roi = meta.roi;
+      const plotPx = meta.plot_px;
+      if (Array.isArray(roi) && roi.length === 4 && Array.isArray(plotPx) && plotPx.length === 4) {
+        const [x0, y0, x1, y1] = roi.map(Number);
+        const [px1, py1, px2, py2] = plotPx.map(Number);
+        const metaW = Number(meta.width || img.naturalWidth);
+        const metaH = Number(meta.height || img.naturalHeight);
+        const mx1 = (sx1 / img.naturalWidth) * metaW;
+        const my1 = (sy1 / img.naturalHeight) * metaH;
+        const mx2 = (sx2 / img.naturalWidth) * metaW;
+        const my2 = (sy2 / img.naturalHeight) * metaH;
+        const cx1 = Math.max(px1, Math.min(px2, mx1));
+        const cx2 = Math.max(px1, Math.min(px2, mx2));
+        const cy1 = Math.max(py1, Math.min(py2, my1));
+        const cy2 = Math.max(py1, Math.min(py2, my2));
+        if (cx2 > cx1 && cy2 > cy1 && px2 > px1 && py2 > py1) {
+          const ox1 = x0 + ((cx1 - px1) / (px2 - px1)) * (x1 - x0);
+          const ox2 = x0 + ((cx2 - px1) / (px2 - px1)) * (x1 - x0);
+          const oy2 = y1 - ((cy1 - py1) / (py2 - py1)) * (y1 - y0);
+          const oy1 = y1 - ((cy2 - py1) / (py2 - py1)) * (y1 - y0);
+          oaBbox = [
+            Number(Math.min(ox1, ox2).toFixed(4)),
+            Number(Math.min(oy1, oy2).toFixed(4)),
+            Number(Math.max(ox1, ox2).toFixed(4)),
+            Number(Math.max(oy1, oy2).toFixed(4)),
+          ];
+        }
+      }
+
+      onRegionCaptured?.({
+        cropDataUrl,
+        oaBbox,
+        lib: meta.lib || defaultFocus?.lib || '',
+        cell: meta.cell || meta.top || defaultFocus?.cell || '',
+        view:
+          meta.view ||
+          (frame.subkind === 'layout'
+            ? 'layout'
+            : frame.subkind === 'schematic'
+              ? 'schematic'
+              : defaultFocus?.view || ''),
+        frameTitle: friendlyFrameTitle(frame, lang),
+      });
+    };
+
     return (
       <div className="vh-artifact-view">
         <div className="vh-artifact-toolbar">
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0, flexWrap: 'wrap' }}>
             <span className="vh-badge vh-badge-artifact">
               {frame.subkind === 'wave'
                 ? lang === 'zh' ? '波形图' : 'Wave'
@@ -2074,11 +2351,41 @@ function ArtifactViewport({ sessionId, store, frame, defaultFocus, onFocused }) 
                     : lang === 'zh' ? '切图' : 'Snap'}
             </span>
             <span className="vh-value">{friendlyFrameTitle(frame, lang)}</span>
+            {matchedHighlights.length > 0 && (
+              <span className="vh-badge vh-pill-info">
+                {t.reviewHighlightCount(matchedHighlights.length)}
+              </span>
+            )}
             {frame.caption && frame.caption !== 'Local .vh_cache snapshot' && (
               <span className="vh-hint">· {frame.caption}</span>
             )}
           </div>
-          <div style={{ display: 'flex', gap: 4 }}>
+          <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+            {onToggleRegionMode && (
+              <button
+                type="button"
+                className={`vh-btn vh-btn-sm ${regionMode ? 'vh-btn-review-active' : 'vh-btn-review-accent'}`}
+                title={t.btnAskRegionTitle}
+                onClick={onToggleRegionMode}
+              >
+                {regionMode ? t.btnAskRegionActive : t.btnAskRegion}
+              </button>
+            )}
+            {matchedHighlights.length > 0 && onClearHighlights && (
+              <button
+                type="button"
+                className="vh-btn vh-btn-sm"
+                onClick={() =>
+                  onClearHighlights({
+                    lib: meta.lib || defaultFocus?.lib || '',
+                    cell: meta.cell || meta.top || defaultFocus?.cell || '',
+                    view: meta.view || (frame.subkind === 'schematic' ? 'schematic' : 'layout'),
+                  })
+                }
+              >
+                {t.btnClearHighlights}
+              </button>
+            )}
             {waveSpec && (
               <button
                 type="button"
@@ -2104,7 +2411,38 @@ function ArtifactViewport({ sessionId, store, frame, defaultFocus, onFocused }) 
           {loadErr ? (
             <div className="vh-error">{loadErr}</div>
           ) : imgData?.dataUrl ? (
-            <img src={imgData.dataUrl} alt={friendlyFrameTitle(frame, lang)} style={imgStyle} />
+            <div className="vh-artifact-img-wrap">
+              <img
+                ref={imgRef}
+                src={imgData.dataUrl}
+                alt={friendlyFrameTitle(frame, lang)}
+                style={imgStyle}
+                draggable={false}
+              />
+              <HighlightSvgOverlay items={matchedHighlights} metadata={meta} />
+              {regionMode && (
+                <div
+                  className="vh-region-capture"
+                  onMouseDown={handleArtDown}
+                  onMouseMove={handleArtMove}
+                  onMouseUp={handleArtUp}
+                  onMouseLeave={handleArtUp}
+                >
+                  <div className="vh-region-hint">{t.reviewRegionHint}</div>
+                  {dragBox && (
+                    <div
+                      className="vh-region-box"
+                      style={{
+                        left: Math.min(dragBox.x0, dragBox.x1),
+                        top: Math.min(dragBox.y0, dragBox.y1),
+                        width: Math.abs(dragBox.x1 - dragBox.x0),
+                        height: Math.abs(dragBox.y1 - dragBox.y0),
+                      }}
+                    />
+                  )}
+                </div>
+              )}
+            </div>
           ) : (
             <div className="vh-hint">...</div>
           )}
@@ -2152,6 +2490,17 @@ function LiveStageCore({ sessionId, store, visible, variant = 'sidebar', bindRef
   const [activeModal, setActiveModal] = useState(null); // 'libs' | 'draft' | 'doctor' | 'connect' | 'stop-confirm' | null
   const [connectModalOpts, setConnectModalOpts] = useState(null);
   const [dismissPresetTip, setDismissPresetTip] = useState(false);
+  const [regionMode, setRegionMode] = useState(false);
+  const [reviewDraft, setReviewDraft] = useState(null);
+
+  useEffect(() => {
+    if (!regionMode || typeof window === 'undefined') return undefined;
+    const onKey = (e) => {
+      if (e.key === 'Escape') setRegionMode(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [regionMode]);
 
   useEffect(() => {
     if (typeof document === 'undefined') return undefined;
@@ -2344,6 +2693,165 @@ function LiveStageCore({ sessionId, store, visible, variant = 'sidebar', bindRef
     }
   };
 
+  const hasAnyHighlights = useMemo(
+    () =>
+      Object.values(state.highlights || {}).some(
+        (entry) => Array.isArray(entry?.items) && entry.items.length > 0,
+      ),
+    [state.highlights],
+  );
+
+  const handleAskSelection = async () => {
+    setBusy(true);
+    setModeError(null);
+    try {
+      const sel = await store.getSelection(sessionId);
+      if (!sel || !sel.selection_count) {
+        showQuickToast(t.reviewNoSelection);
+        return;
+      }
+      setRegionMode(false);
+      setReviewDraft({
+        id: `sel-${Date.now()}`,
+        mode: 'selection',
+        loading: false,
+        cropDataUrl: null,
+        context: sel,
+      });
+    } catch (err) {
+      setModeError(translateError(err?.message || String(err), lang));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleVncRegionCaptured = async ({ cropDataUrl, cropPx }) => {
+    setRegionMode(false);
+    const draftId = `vnc-${Date.now()}`;
+    const baseCtx = {
+      lib: status?.focus?.lib || '',
+      cell: status?.focus?.cell || '',
+      view: status?.focus?.view || '',
+      crop_px: cropPx || null,
+    };
+    setReviewDraft({
+      id: draftId,
+      mode: 'vnc-region',
+      loading: true,
+      cropDataUrl,
+      context: baseCtx,
+    });
+    try {
+      const sel = await store.getSelection(sessionId);
+      setReviewDraft((cur) =>
+        cur && cur.id === draftId
+          ? {
+              ...cur,
+              loading: false,
+              context: {
+                ...cur.context,
+                lib: sel?.lib || cur.context.lib,
+                cell: sel?.cell || cur.context.cell,
+                view: sel?.view || cur.context.view,
+                view_bbox: sel?.view_bbox || null,
+                selection: sel?.selection_count ? sel : null,
+              },
+            }
+          : cur,
+      );
+    } catch {
+      setReviewDraft((cur) => (cur && cur.id === draftId ? { ...cur, loading: false } : cur));
+    }
+  };
+
+  const handleArtifactRegionCaptured = async ({ cropDataUrl, oaBbox, lib, cell, view, frameTitle }) => {
+    setRegionMode(false);
+    const draftId = `reg-${Date.now()}`;
+    const canQuery = Boolean(running && oaBbox && lib && cell && view);
+    setReviewDraft({
+      id: draftId,
+      mode: 'region',
+      loading: canQuery,
+      cropDataUrl,
+      context: {
+        lib,
+        cell,
+        view,
+        frame_title: frameTitle || '',
+        bbox: oaBbox,
+        region: null,
+      },
+    });
+    if (!canQuery) return;
+    try {
+      const region = await store.queryRegion(sessionId, { lib, cell, view, bbox: oaBbox });
+      setReviewDraft((cur) =>
+        cur && cur.id === draftId
+          ? { ...cur, loading: false, context: { ...cur.context, region } }
+          : cur,
+      );
+    } catch {
+      setReviewDraft((cur) => (cur && cur.id === draftId ? { ...cur, loading: false } : cur));
+    }
+  };
+
+  const handleAskWaveform = ({ cropDataUrl, context }) => {
+    setRegionMode(false);
+    setReviewDraft({
+      id: `wave-${Date.now()}`,
+      mode: 'waveform',
+      loading: false,
+      cropDataUrl,
+      context,
+    });
+  };
+
+  const handleCrossProbe = async ({ lib, cell, inst = '', net = '', targetView = '' }) => {
+    if (!lib || !cell) return;
+    setBusy(true);
+    setModeError(null);
+    try {
+      const res = await store.crossProbe(sessionId, {
+        lib,
+        cell,
+        inst,
+        net,
+        view: targetView,
+        highlight: true,
+        zoom: true,
+      });
+      if (res?.crossprobe) {
+        setReviewDraft({
+          id: `cp-${Date.now()}`,
+          mode: 'crossprobe',
+          loading: false,
+          cropDataUrl: null,
+          context: res.crossprobe,
+        });
+      }
+      if (guiMode) {
+        setSelectedFrameId(null);
+        await store.setStageMode(sessionId, 'virtuoso');
+      }
+    } catch (err) {
+      setModeError(translateError(err?.message || String(err), lang));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleClearHighlights = async (opts = {}) => {
+    setBusy(true);
+    setModeError(null);
+    try {
+      await store.clearHighlight(sessionId, opts);
+    } catch (err) {
+      setModeError(translateError(err?.message || String(err), lang));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const scrubbingArtifact = Boolean(
     selectedFrameId &&
       (selectedFrame?.kind === 'artifact' ||
@@ -2482,6 +2990,36 @@ function LiveStageCore({ sessionId, store, visible, variant = 'sidebar', bindRef
             <>
               <button
                 type="button"
+                className="vh-btn vh-btn-sm vh-btn-review-accent"
+                disabled={busy}
+                title={t.btnAskSelectionTitle}
+                onClick={() => void handleAskSelection()}
+              >
+                {t.btnAskSelection}
+              </button>
+              {showVnc && (
+                <button
+                  type="button"
+                  className={`vh-btn vh-btn-sm ${regionMode ? 'vh-btn-review-active' : 'vh-btn-review-accent'}`}
+                  disabled={busy}
+                  title={t.btnAskRegionTitle}
+                  onClick={() => setRegionMode((v) => !v)}
+                >
+                  {regionMode ? t.btnAskRegionActive : t.btnAskRegion}
+                </button>
+              )}
+              {hasAnyHighlights && (
+                <button
+                  type="button"
+                  className="vh-btn vh-btn-sm"
+                  disabled={busy}
+                  onClick={() => void handleClearHighlights()}
+                >
+                  {t.btnClearHighlights}
+                </button>
+              )}
+              <button
+                type="button"
                 className="vh-btn vh-btn-sm"
                 disabled={busy}
                 onClick={handleRefocus}
@@ -2582,6 +3120,15 @@ function LiveStageCore({ sessionId, store, visible, variant = 'sidebar', bindRef
               >
                 {t.cadenceLibMgr}
               </button>
+              <button
+                type="button"
+                className="vh-btn vh-btn-sm vh-btn-review-accent"
+                disabled={busy}
+                title={t.btnAskSelectionTitle}
+                onClick={() => void handleAskSelection()}
+              >
+                {t.btnAskSelection}
+              </button>
             </div>
           </div>
           <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5, cursor: 'pointer' }}>
@@ -2640,6 +3187,8 @@ function LiveStageCore({ sessionId, store, visible, variant = 'sidebar', bindRef
             isHuman={isHuman}
             visible={visible}
             connectEpoch={connectEpoch}
+            regionMode={regionMode}
+            onRegionCaptured={(payload) => void handleVncRegionCaptured(payload)}
             onReconnect={() => {
               void store.refresh(sessionId, true);
               setConnectEpoch((n) => n + 1);
@@ -2686,13 +3235,51 @@ function LiveStageCore({ sessionId, store, visible, variant = 'sidebar', bindRef
             store={store}
             frame={selectedFrame}
             defaultFocus={status?.focus}
+            highlights={state.highlights}
+            regionMode={regionMode}
+            onToggleRegionMode={() => setRegionMode((v) => !v)}
+            onClearHighlights={(opts) => void handleClearHighlights(opts)}
+            onRegionCaptured={(payload) => void handleArtifactRegionCaptured(payload)}
+            onAskWaveform={handleAskWaveform}
             onFocused={() => {
               setSelectedFrameId(null);
               void store.setStageMode(sessionId, 'virtuoso');
             }}
+            onCrossProbed={(cpData) => {
+              setReviewDraft({
+                id: `cp-${Date.now()}`,
+                mode: 'crossprobe',
+                loading: false,
+                cropDataUrl: null,
+                context: cpData,
+              });
+              if (guiMode) {
+                setSelectedFrameId(null);
+                void store.setStageMode(sessionId, 'virtuoso');
+              }
+            }}
           />
         )}
       </div>
+
+      {reviewDraft && (
+        <ReviewComposerBar
+          sessionId={sessionId}
+          store={store}
+          draft={reviewDraft}
+          onClose={() => setReviewDraft(null)}
+          onSent={(msg) => showQuickToast(msg)}
+          onCrossProbe={(opts) => void handleCrossProbe(opts)}
+          onJumpView={({ lib, cell, view }) => {
+            void store.focusView(sessionId, { lib, cell, view }).then(() => {
+              if (guiMode) {
+                setSelectedFrameId(null);
+                void store.setStageMode(sessionId, 'virtuoso');
+              }
+            });
+          }}
+        />
+      )}
 
       {!detached && artifactFrames.length > 0 && (
         <div className="vh-timeline" aria-label={t.timelineLabel}>

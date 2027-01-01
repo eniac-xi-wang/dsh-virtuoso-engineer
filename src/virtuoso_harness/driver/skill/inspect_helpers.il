@@ -2304,3 +2304,438 @@ procedure(vhEcoUpdateInst(cv instName pcellUpdates)
     list(newInst~>name newInst~>xy newInst~>bBox)
   )
 )
+
+; --- Interactive Design Review Helpers (Selection, Non-Destructive Highlight, Cross-Probe, Rich Region) ---
+
+procedure(vhReadInstKeyParams(inst)
+  let((keys cdf out seen)
+    keys = list("w" "wf" "fw" "l" "fingers" "nf" "m" "r" "c" "vdc" "idc" "ac" "model")
+    seen = makeTable("vhKeyP" nil)
+    out = nil
+    cdf = car(errset(cdfGetInstCDF(inst) nil))
+    when(cdf
+      foreach(p cdf~>parameters
+        let((pn pv)
+          pn = p~>name
+          when(stringp(pn) && member(pn keys) && !seen[pn]
+            pv = p~>value
+            when(pv && pv != "" && (!stringp(pv) || pv != "nil")
+              seen[pn] = t
+              out = cons(list(pn if(stringp(pv) pv sprintf(nil "%L" pv))) out))))))
+    foreach(p inst~>prop
+      let((pn pv)
+        pn = p~>name
+        when(stringp(pn) && member(pn keys) && !seen[pn]
+          pv = p~>value
+          when(pv && pv != ""
+            seen[pn] = t
+            out = cons(list(pn if(stringp(pv) pv sprintf(nil "%L" pv))) out)))))
+    reverse(out)
+  )
+)
+
+procedure(vhGetSelection()
+  let((win cv viewBBox sel items count)
+    if(!vhGuiActive() then nil
+    else
+      win = car(errset(hiGetCurrentWindow() nil))
+      unless(vhValidWin(win) && car(errset(geGetEditCellView(win) nil))
+        win = cond(
+          (vhValidWin(vhPreviewWin) && car(errset(geGetEditCellView(vhPreviewWin) nil)) vhPreviewWin)
+          (car(vhGraphicWindows()))
+          (t nil)))
+      if(!vhValidWin(win) then nil
+      else
+        cv = car(errset(geGetEditCellView(win) nil))
+        if(!cv then nil
+        else
+          viewBBox = car(errset(hiGetViewBBox(win) nil))
+          sel = car(errset(geGetSelSet(win) nil))
+          items = nil
+          count = 0
+          foreach(obj sel
+            when(count < 80
+              count = count + 1
+              let((ot nm ilib icell ori xy bb netN lyr purp lbl schInst terms params)
+                ot = or(car(errset(obj~>objType nil)) "")
+                nm = or(car(errset(obj~>name nil)) "")
+                ilib = or(car(errset(obj~>libName nil)) "")
+                icell = or(car(errset(obj~>cellName nil)) "")
+                ori = or(car(errset(obj~>orient nil)) "")
+                xy = car(errset(obj~>xy nil))
+                bb = car(errset(obj~>bBox nil))
+                netN = or(
+                  car(errset(obj~>net~>name nil))
+                  car(errset(obj~>vhRouteNet nil))
+                  "")
+                lyr = or(car(errset(obj~>layerName nil)) "")
+                purp = or(car(errset(obj~>purpose nil)) "")
+                lbl = if(ot == "label" then or(car(errset(obj~>theLabel nil)) "") else "")
+                schInst = or(car(errset(obj~>vhSchInst nil)) "")
+                terms = when(member(ot list("inst" "mosaic"))
+                  foreach(mapcar it car(errset(obj~>instTerms nil))
+                    list(it~>name or(car(errset(it~>net~>name nil)) ""))))
+                params = when(ot == "inst" vhReadInstKeyParams(obj))
+                items = cons(
+                  list(ot nm ilib icell ori xy bb netN lyr purp lbl schInst terms params)
+                  items))))
+          list(cv~>libName cv~>cellName cv~>viewName cv~>cellViewType viewBBox reverse(items))))))
+  )
+)
+
+procedure(vhHighlightLpp(color)
+  let((c)
+    c = lowerCase(or(color "cyan"))
+    cond(
+      (member(c list("cyan" "blue")) list("hilite" "drawing3"))
+      (member(c list("amber" "orange" "yellow")) list("hilite" "drawing4"))
+      (c == "green" list("hilite" "drawing5"))
+      (member(c list("magenta" "purple")) list("hilite" "drawing1"))
+      (member(c list("red" "pink")) list("hilite" "drawing9"))
+      (t list("hilite" "drawing3"))
+    )
+  )
+)
+
+procedure(vhMatchInstSplit(instName target)
+  let((tLen iLen ch)
+    if(!stringp(instName) || !stringp(target) then nil
+    else
+      tLen = strlen(target)
+      iLen = strlen(instName)
+      cond(
+        (instName == target t)
+        (iLen > tLen + 1 && substring(instName 1 tLen) == target
+          ch = substring(instName tLen + 1 1)
+          member(ch list("_" ".")))
+        (t nil)))
+  )
+)
+
+procedure(vhClearHighlight(lib cell view)
+  let((k oldSets win)
+    unless(boundp('vhHilightSets)
+      vhHilightSets = makeTable("vhHilightSets" nil))
+    k = sprintf(nil "%s/%s/%s" lib cell view)
+    oldSets = vhHilightSets[k]
+    when(listp(oldSets)
+      foreach(hs oldSets
+        errset(geDeleteHilightSet(hs) nil)))
+    vhHilightSets[k] = nil
+    when(vhGuiActive()
+      win = vhFindWin(lib cell view)
+      when(vhValidWin(win)
+        errset(hiRedraw(win) nil)))
+    list(lib cell view t)
+  )
+)
+
+procedure(vhHighlight(lib cell view items clearFirst zoomToFit)
+  let((already cv win existing vt opened k hsTable hsList resolved totalMatched
+       ux1 uy1 ux2 uy2 hasUnion pad)
+    unless(ddGetObj(lib cell view)
+      vhFail("E_SANDBOX" sprintf(nil "Missing view %s/%s/%s" lib cell view)))
+    unless(boundp('vhHilightSets)
+      vhHilightSets = makeTable("vhHilightSets" nil))
+    k = sprintf(nil "%s/%s/%s" lib cell view)
+    when(clearFirst
+      vhClearHighlight(lib cell view))
+    win = nil
+    when(vhGuiActive()
+      existing = vhFindWin(lib cell view)
+      vt = vhViewType(lib cell view)
+      cond(
+        (existing win = existing)
+        (vhValidWin(vhPreviewWin)
+          opened = car(errset(
+            geOpen(?window vhPreviewWin ?lib lib ?cell cell ?view view ?viewType vt ?mode "r") nil))
+          win = cond(
+            (vhValidWin(opened) opened)
+            (vhFindWin(lib cell view))
+            (vhValidWin(vhPreviewWin) vhPreviewWin)
+            (t nil)))
+        (t
+          opened = car(errset(
+            geOpen(?lib lib ?cell cell ?view view ?viewType vt ?mode "r") nil))
+          win = cond(
+            (vhValidWin(opened) opened)
+            (vhFindWin(lib cell view))
+            (t nil))))
+      when(vhValidWin(win)
+        vhPreviewWin = win
+        cv = car(errset(geGetEditCellView(win) nil))))
+    already = or(cv dbFindOpenCellView(ddGetObj(lib) cell view))
+    cv = or(cv already dbOpenCellViewByType(lib cell view nil "r"))
+    unless(cv
+      vhFail("E_SANDBOX" sprintf(nil "Cannot open %s/%s/%s for highlight" lib cell view)))
+    hsTable = makeTable("vhHsByColor" nil)
+    hsList = if(listp(vhHilightSets[k]) then vhHilightSets[k] else nil)
+    resolved = nil
+    totalMatched = 0
+    hasUnion = nil
+    ux1 = 0.0  uy1 = 0.0  ux2 = 0.0  uy2 = 0.0
+    foreach(item items
+      let((kind target bbox color label lpp hs boxes names bx1 by1 bx2 by2 cx cy lh)
+        kind = lowerCase(or(nth(0 item) "inst"))
+        target = or(nth(1 item) "")
+        bbox = nth(2 item)
+        color = lowerCase(or(nth(3 item) "cyan"))
+        label = or(nth(4 item) "")
+        lpp = vhHighlightLpp(color)
+        hs = hsTable[color]
+        when(!hs && vhGuiActive()
+          hs = car(errset(geCreateHilightSet(cv lpp nil) nil))
+          unless(hs
+            hs = car(errset(geCreateHilightSet(cv list("hilite" "drawing") nil) nil)))
+          when(hs
+            hs~>enable = t
+            errset(hs~>thickLine = t nil)
+            hsTable[color] = hs
+            hsList = cons(hs hsList)))
+        boxes = nil
+        names = nil
+        cond(
+          (kind == "inst" && target != ""
+            let((exact)
+              exact = dbFindAnyInstByName(cv target)
+              when(exact
+                names = cons(exact~>name names)
+                when(exact~>bBox
+                  boxes = cons(exact~>bBox boxes)
+                  when(hs
+                    errset(geAddHilightRectangle(hs
+                      list(list(caar(exact~>bBox) - 0.15 cadar(exact~>bBox) - 0.15)
+                           list(caadr(exact~>bBox) + 0.15 cadadr(exact~>bBox) + 0.15))) nil)))
+                when(hs errset(geAddHilightFig(hs exact t) nil)))
+              foreach(inst cv~>instances
+                when(inst != exact
+                  let((sProp)
+                    sProp = car(errset(inst~>vhSchInst nil))
+                    when((stringp(sProp) && sProp == target) || vhMatchInstSplit(inst~>name target)
+                      names = cons(inst~>name names)
+                      when(inst~>bBox
+                        boxes = cons(inst~>bBox boxes)
+                        when(hs
+                          errset(geAddHilightRectangle(hs
+                            list(list(caar(inst~>bBox) - 0.15 cadar(inst~>bBox) - 0.15)
+                                 list(caadr(inst~>bBox) + 0.15 cadadr(inst~>bBox) + 0.15))) nil)))
+                      when(hs errset(geAddHilightFig(hs inst t) nil))))))))
+          (kind == "net" && target != ""
+            let((net seenFig)
+              seenFig = makeTable("vhNF" nil)
+              net = dbFindNetByName(cv target)
+              when(net
+                foreach(fig net~>figs
+                  when(fig && !seenFig[fig]
+                    seenFig[fig] = t
+                    when(fig~>bBox boxes = cons(fig~>bBox boxes))
+                    when(hs errset(geAddHilightFig(hs fig t) nil))))
+                foreach(pin net~>pins
+                  let((pf)
+                    pf = car(errset(pin~>fig nil))
+                    when(pf && !seenFig[pf]
+                      seenFig[pf] = t
+                      when(pf~>bBox boxes = cons(pf~>bBox boxes))
+                      when(hs errset(geAddHilightFig(hs pf t) nil))))))
+              foreach(sh cv~>shapes
+                let((rn sn)
+                  rn = car(errset(sh~>vhRouteNet nil))
+                  sn = car(errset(sh~>net~>name nil))
+                  when(((stringp(rn) && rn == target) || (stringp(sn) && sn == target)) && !seenFig[sh]
+                    seenFig[sh] = t
+                    when(sh~>bBox boxes = cons(sh~>bBox boxes))
+                    when(hs errset(geAddHilightFig(hs sh t) nil)))))
+              when(boxes names = list(target))))
+          (kind == "bbox" && listp(bbox) && length(bbox) == 4
+            let((x1 y1 x2 y2 rectBox)
+              x1 = vhToFloat(nth(0 bbox))
+              y1 = vhToFloat(nth(1 bbox))
+              x2 = vhToFloat(nth(2 bbox))
+              y2 = vhToFloat(nth(3 bbox))
+              rectBox = list(list(min(x1 x2) min(y1 y2)) list(max(x1 x2) max(y1 y2)))
+              boxes = list(rectBox)
+              names = list(if(label != "" label "region"))
+              when(hs errset(geAddHilightRectangle(hs rectBox) nil)))))
+        ; Compute union bbox for this item + global zoom union and optional label
+        when(boxes
+          totalMatched = totalMatched + length(boxes)
+          bx1 = caar(car(boxes))  by1 = cadar(car(boxes))
+          bx2 = caadr(car(boxes)) by2 = cadadr(car(boxes))
+          foreach(b boxes
+            bx1 = min(bx1 caar(b))   by1 = min(by1 cadar(b))
+            bx2 = max(bx2 caadr(b))  by2 = max(by2 cadadr(b)))
+          if(!hasUnion then
+            hasUnion = t
+            ux1 = bx1  uy1 = by1  ux2 = bx2  uy2 = by2
+          else
+            ux1 = min(ux1 bx1)  uy1 = min(uy1 by1)
+            ux2 = max(ux2 bx2)  uy2 = max(uy2 by2))
+          when(hs && label != ""
+            foreach(b boxes
+              let((ibx1 iby1 ibx2 iby2)
+                ibx1 = caar(b)  iby1 = cadar(b)
+                ibx2 = caadr(b) iby2 = cadadr(b)
+                cx = (ibx1 + ibx2) / 2.0
+                lh = max(0.22 min(0.75 0.16 * max(abs(ibx2 - ibx1) abs(iby2 - iby1))))
+                cy = iby2 + lh * 0.65
+                errset(geAddHilightLabel(hs list(cx cy) label "centerCenter" "R0" "stick" lh t) nil)))))
+        resolved = cons(
+          list(kind target color label reverse(names)
+               foreach(mapcar b reverse(boxes)
+                 list(caar(b) cadar(b) caadr(b) cadadr(b))))
+          resolved)))
+    vhHilightSets[k] = hsList
+    when(vhValidWin(win)
+      when(cv && cv~>cellViewType == "maskLayout"
+        if(isCallable('leSetStopLevelToMaxHierDepth)
+          then errset(leSetStopLevelToMaxHierDepth(win) nil)
+          else errset(win~>stopLevel = 31 nil)))
+      errset(hiRaiseWindow(win) nil)
+      when(zoomToFit && hasUnion
+        pad = max(1.5 0.55 * max(abs(ux2 - ux1) abs(uy2 - uy1)))
+        errset(hiZoomIn(win list(list(ux1 - pad uy1 - pad) list(ux2 + pad uy2 + pad))) nil))
+      errset(hiRedraw(win) nil))
+    unless(already || vhValidWin(win)
+      errset(dbClose(cv) nil))
+    list(lib cell view totalMatched reverse(resolved))
+  )
+)
+
+procedure(vhQueryRegionRich(lib cell view x1 y1 x2 y2)
+  let((already cv ov insts nets layers labels seenI seenN seenL box fx1 fy1 fx2 fy2)
+    unless(ddGetObj(lib cell view)
+      vhFail("E_SANDBOX" sprintf(nil "Missing view %s/%s/%s" lib cell view)))
+    already = dbFindOpenCellView(ddGetObj(lib) cell view)
+    cv = or(already dbOpenCellViewByType(lib cell view nil "r"))
+    unless(cv
+      vhFail("E_SANDBOX" sprintf(nil "Cannot open %s/%s/%s for region query" lib cell view)))
+    fx1 = vhToFloat(x1)  fy1 = vhToFloat(y1)
+    fx2 = vhToFloat(x2)  fy2 = vhToFloat(y2)
+    box = list(list(min(fx1 fx2) min(fy1 fy2))
+               list(max(fx1 fx2) max(fy1 fy2)))
+    ov = car(errset(dbGetOverlaps(cv box t 4) nil))
+    insts = nil  nets = nil  layers = nil  labels = nil
+    seenI = makeTable("vhQRRI" nil)
+    seenN = makeTable("vhQRRN" nil)
+    seenL = makeTable("vhQRRL" nil)
+    foreach(item ov
+      let((topObj leafObj isHier nm cellN lyr netN cleanL rn)
+        if(listp(item) then
+          isHier = t
+          topObj = car(item)
+          leafObj = car(last(item))
+        else
+          isHier = nil
+          topObj = item
+          leafObj = item)
+        when(topObj && member(topObj~>objType list("inst" "mosaic"))
+          nm = topObj~>name
+          cellN = topObj~>cellName
+          when(stringp(nm) && !seenI[nm]
+            seenI[nm] = t
+            insts = cons(
+              list(
+                nm
+                or(topObj~>libName "")
+                or(cellN "")
+                or(topObj~>orient "")
+                topObj~>bBox
+                or(car(errset(topObj~>vhSchInst nil)) "")
+                foreach(mapcar it car(errset(topObj~>instTerms nil))
+                  list(it~>name or(car(errset(it~>net~>name nil)) "")))
+                when(topObj~>objType == "inst" vhReadInstKeyParams(topObj)))
+              insts))
+          foreach(it car(errset(topObj~>instTerms nil))
+            netN = car(errset(it~>net~>name nil))
+            when(stringp(netN) && netN != "" && !seenN[netN]
+              seenN[netN] = t
+              nets = cons(netN nets))))
+        when(leafObj
+          lyr = car(errset(leafObj~>layerName nil))
+          when(stringp(lyr) && lyr != "" && !seenL[lyr]
+            seenL[lyr] = t
+            layers = cons(lyr layers))
+          unless(isHier
+            netN = car(errset(leafObj~>net~>name nil))
+            rn = car(errset(leafObj~>vhRouteNet nil))
+            when(stringp(netN) && netN != "" && !seenN[netN]
+              seenN[netN] = t
+              nets = cons(netN nets))
+            when(stringp(rn) && rn != "" && !seenN[rn]
+              seenN[rn] = t
+              nets = cons(rn nets))
+            when(leafObj~>objType == "label"
+              cleanL = vhCleanLabelText(car(errset(leafObj~>theLabel nil)))
+              when(cleanL
+                labels = cons(cleanL labels)
+                unless(seenN[cleanL]
+                  seenN[cleanL] = t
+                  nets = cons(cleanL nets))))))))
+    unless(already
+      errset(dbClose(cv) nil))
+    list(reverse(insts) reverse(nets) reverse(layers) reverse(labels))
+  )
+)
+
+procedure(vhCrossProbeMap(lib cell)
+  let((schAl schCv layAl layCv schInsts layInsts schNets layNetShapes)
+    schInsts = nil  layInsts = nil  schNets = nil  layNetShapes = nil
+    when(ddGetObj(lib cell "schematic")
+      schAl = dbFindOpenCellView(ddGetObj(lib) cell "schematic")
+      schCv = or(schAl dbOpenCellViewByType(lib cell "schematic" nil "r")))
+    when(ddGetObj(lib cell "layout")
+      layAl = dbFindOpenCellView(ddGetObj(lib) cell "layout")
+      layCv = or(layAl dbOpenCellViewByType(lib cell "layout" nil "r")))
+    unwindProtect(
+      progn(
+        when(schCv
+          foreach(inst schCv~>instances
+            unless(inst~>libName == "basic" && member(lowerCase(or(inst~>cellName "")) list("ipin" "opin" "iopin"))
+              schInsts = cons(
+                list(
+                  inst~>name
+                  or(inst~>libName "")
+                  or(inst~>cellName "")
+                  inst~>bBox
+                  foreach(mapcar it inst~>instTerms list(it~>name or(it~>net~>name "")))
+                  vhReadInstKeyParams(inst))
+                schInsts)))
+          foreach(net schCv~>nets
+            let((boxes)
+              boxes = nil
+              foreach(fig net~>figs
+                when(fig~>bBox boxes = cons(fig~>bBox boxes)))
+              schNets = cons(list(net~>name reverse(boxes)) schNets))))
+        when(layCv
+          foreach(inst layCv~>instances
+            layInsts = cons(
+              list(
+                inst~>name
+                or(inst~>libName "")
+                or(inst~>cellName "")
+                inst~>bBox
+                or(car(errset(inst~>vhSchInst nil)) "")
+                or(inst~>orient ""))
+              layInsts))
+          foreach(sh layCv~>shapes
+            let((rn sn nname)
+              rn = car(errset(sh~>vhRouteNet nil))
+              sn = car(errset(sh~>net~>name nil))
+              nname = cond(
+                (stringp(rn) && rn != "" rn)
+                (stringp(sn) && sn != "" sn)
+                (t nil))
+              when(nname && sh~>bBox
+                layNetShapes = cons(list(nname sh~>bBox or(sh~>layerName "")) layNetShapes))))
+          foreach(term layCv~>terminals
+            foreach(pin term~>pins
+              foreach(fig pin~>figs
+                when(fig~>bBox
+                  layNetShapes = cons(list(term~>name fig~>bBox or(fig~>layerName "")) layNetShapes))))))
+        list(if(schCv t nil) if(layCv t nil) reverse(schInsts) reverse(layInsts) reverse(schNets) reverse(layNetShapes))
+      )
+      progn(
+        when(schCv && !schAl errset(dbClose(schCv) nil))
+        when(layCv && !layAl errset(dbClose(layCv) nil))))
+  )
+)

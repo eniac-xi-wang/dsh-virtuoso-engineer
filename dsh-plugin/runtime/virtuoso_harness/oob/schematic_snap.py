@@ -776,6 +776,8 @@ def render(
             "cell": cell,
             "view": view,
             "theme": theme,
+            "roi": [round(x0, 4), round(y0, 4), round(x1, 4), round(y1, 4)],
+            "plot_px": [margin_x, top_bar, margin_x + pw, top_bar + ph],
             "instances": len(real_insts),
             "pins": len(pins),
             "wires": len(wires),

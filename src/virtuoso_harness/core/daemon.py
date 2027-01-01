@@ -1,6 +1,7 @@
 """Per-project dispatcher and a lazy, single-license Virtuoso session."""
 
 import fcntl
+import json
 import logging
 import os
 import pwd
@@ -506,6 +507,270 @@ class Daemon:
             **({"gui_action": gui_action_result} if gui_action_result is not None else {}),
         }
 
+    def _handle_selection(self) -> dict:
+        if self.display_mode != "gui" or not self.bridge:
+            return {
+                "active": False,
+                "lib": self.focus.get("lib") if self.focus else None,
+                "cell": self.focus.get("cell") if self.focus else None,
+                "view": self.focus.get("view") if self.focus else None,
+                "view_type": None,
+                "view_bbox": None,
+                "selection_count": 0,
+                "items": [],
+            }
+        raw = call(self.bridge, "vhGetSelection")
+        if not isinstance(raw, list) or len(raw) < 6:
+            return {
+                "active": False,
+                "lib": self.focus.get("lib") if self.focus else None,
+                "cell": self.focus.get("cell") if self.focus else None,
+                "view": self.focus.get("view") if self.focus else None,
+                "view_type": None,
+                "view_bbox": None,
+                "selection_count": 0,
+                "items": [],
+            }
+        lib, cell, view, view_type, raw_vbox, raw_items = raw[:6]
+        def _flat_bb(bb):
+            if isinstance(bb, list) and len(bb) == 2 and isinstance(bb[0], list) and isinstance(bb[1], list):
+                try:
+                    return [
+                        round(min(float(bb[0][0]), float(bb[1][0])), 4),
+                        round(min(float(bb[0][1]), float(bb[1][1])), 4),
+                        round(max(float(bb[0][0]), float(bb[1][0])), 4),
+                        round(max(float(bb[0][1]), float(bb[1][1])), 4),
+                    ]
+                except (TypeError, ValueError, IndexError):
+                    return None
+            return None
+
+        items = []
+        for row in raw_items or []:
+            if not isinstance(row, list) or len(row) < 14:
+                continue
+            ot, nm, ilib, icell, ori, xy, bb, net_n, lyr, purp, lbl, sch_inst, terms, kparams = row[:14]
+            term_map = {str(t[0]): str(t[1] or "") for t in (terms or []) if isinstance(t, list) and len(t) >= 2 and t[0]}
+            param_map = {str(p[0]): str(p[1] or "") for p in (kparams or []) if isinstance(p, list) and len(p) >= 2 and p[0]}
+            entry = {
+                "obj_type": str(ot or ""),
+                "name": str(nm or ""),
+                "lib": str(ilib or ""),
+                "cell": str(icell or ""),
+                "orient": str(ori or ""),
+                "bbox": _flat_bb(bb),
+                "net": str(net_n or ""),
+                "layer": str(lyr or ""),
+                "purpose": str(purp or ""),
+            }
+            if isinstance(xy, list) and len(xy) == 2:
+                try:
+                    entry["xy"] = [round(float(xy[0]), 4), round(float(xy[1]), 4)]
+                except (TypeError, ValueError):
+                    pass
+            if lbl:
+                entry["label"] = str(lbl)
+            if sch_inst:
+                entry["sch_inst"] = str(sch_inst)
+            if term_map:
+                entry["terminals"] = term_map
+            if param_map:
+                entry["params"] = param_map
+            items.append(entry)
+        return {
+            "active": True,
+            "lib": str(lib or ""),
+            "cell": str(cell or ""),
+            "view": str(view or ""),
+            "view_type": str(view_type or ""),
+            "view_bbox": _flat_bb(raw_vbox),
+            "selection_count": len(items),
+            "items": items,
+        }
+
+    def _normalize_highlight_items(self, params: dict) -> list[list]:
+        items: list[list] = []
+        default_color = str(params.get("color") or "cyan").strip().lower()
+        default_label = str(params.get("label") or "").strip()
+        raw_items = params.get("items")
+        if isinstance(raw_items, str) and raw_items.strip():
+            try:
+                raw_items = json.loads(raw_items)
+            except ValueError as exc:
+                raise HarnessError("E_CONN", f"Invalid items JSON: {exc}") from exc
+        if isinstance(raw_items, list):
+            for entry in raw_items:
+                if not isinstance(entry, dict):
+                    continue
+                kind = str(entry.get("kind") or ("bbox" if entry.get("bbox") else "inst")).strip().lower()
+                target = str(entry.get("target") or entry.get("name") or "").strip()
+                color = str(entry.get("color") or default_color).strip().lower()
+                label = str(entry.get("label") or "").strip()
+                bbox = entry.get("bbox")
+                if isinstance(bbox, str) and bbox.strip():
+                    parts = [float(x.strip()) for x in bbox.split(",")]
+                    bbox = parts if len(parts) == 4 else None
+                elif isinstance(bbox, list) and len(bbox) == 4:
+                    bbox = [float(v) for v in bbox]
+                else:
+                    bbox = None
+                if kind == "bbox" and not bbox:
+                    continue
+                if kind in ("inst", "net") and not target:
+                    continue
+                items.append([kind, target, bbox, color, label])
+        for key, kind in (("inst", "inst"), ("net", "net")):
+            raw_vals = params.get(key)
+            if isinstance(raw_vals, str):
+                raw_vals = [v.strip() for v in raw_vals.split(",") if v.strip()]
+            elif isinstance(raw_vals, list):
+                flat = []
+                for v in raw_vals:
+                    flat.extend(t.strip() for t in str(v).split(",") if t.strip())
+                raw_vals = flat
+            else:
+                raw_vals = []
+            for target in raw_vals:
+                items.append([kind, target, None, default_color, default_label])
+        raw_bboxes = params.get("bbox")
+        if isinstance(raw_bboxes, str) and raw_bboxes.strip():
+            raw_bboxes = [raw_bboxes]
+        elif isinstance(raw_bboxes, list) and len(raw_bboxes) == 4 and all(isinstance(v, (int, float)) for v in raw_bboxes):
+            raw_bboxes = [raw_bboxes]
+        elif not isinstance(raw_bboxes, list):
+            raw_bboxes = []
+        for rb in raw_bboxes:
+            try:
+                coords = [float(x.strip()) for x in rb.split(",")] if isinstance(rb, str) else [float(v) for v in rb]
+                if len(coords) != 4:
+                    raise ValueError("expected 4 floats")
+                items.append(["bbox", "", coords, default_color, default_label])
+            except (TypeError, ValueError) as exc:
+                raise HarnessError("E_CONN", f"Invalid highlight bbox {rb!r}: {exc}") from exc
+        return items
+
+    def _run_highlight_single(self, lib: str, cell: str, view: str, skill_items: list, *, clear_first: bool, zoom: bool) -> dict:
+        raw = call(self.bridge, "vhHighlight", lib, cell, view, skill_items, clear_first, zoom)
+        if not isinstance(raw, list) or len(raw) < 5:
+            return {"lib": lib, "cell": cell, "view": view, "matched": 0, "items": []}
+        _lib, _cell, _view, matched, resolved_raw = raw[:5]
+        resolved = []
+        for row in resolved_raw or []:
+            if not isinstance(row, list) or len(row) < 6:
+                continue
+            kind, target, color, label, names, boxes = row[:6]
+            resolved.append(
+                {
+                    "kind": str(kind or ""),
+                    "target": str(target or ""),
+                    "color": str(color or "cyan"),
+                    "label": str(label or ""),
+                    "matched_names": [str(n) for n in (names or []) if n],
+                    "bboxes": [
+                        [round(float(b[0]), 4), round(float(b[1]), 4), round(float(b[2]), 4), round(float(b[3]), 4)]
+                        for b in (boxes or [])
+                        if isinstance(b, list) and len(b) == 4
+                    ],
+                }
+            )
+        if self.display_mode == "gui":
+            self.focus = {"lib": lib, "cell": cell, "view": view, "inst": None}
+        self._emit(
+            "stage.highlight",
+            f"Highlighted {matched} item(s) in {cell}/{view}",
+            lib=lib,
+            cell=cell,
+            view=view,
+            clear=clear_first,
+            items=resolved,
+        )
+        return {
+            "lib": lib,
+            "cell": cell,
+            "view": view,
+            "matched": int(matched or 0),
+            "items": resolved,
+        }
+
+    def _handle_highlight(self, params: dict) -> dict:
+        lib = params.get("lib")
+        cell = params.get("cell")
+        view = params.get("view") or "layout"
+        if not lib or not cell:
+            raise HarnessError("E_CONN", "daemon.highlight requires lib and cell")
+        if not self.bridge:
+            self._start()
+        clear_only = bool(params.get("clear", False))
+        skill_items = self._normalize_highlight_items(params)
+        if clear_only and not skill_items:
+            call(self.bridge, "vhClearHighlight", lib, cell, view)
+            self._emit(
+                "stage.highlight",
+                f"Cleared highlights in {cell}/{view}",
+                lib=lib,
+                cell=cell,
+                view=view,
+                clear=True,
+                items=[],
+            )
+            if bool(params.get("cross_probe", False)) and view in ("schematic", "layout"):
+                other_view = "layout" if view == "schematic" else "schematic"
+                try:
+                    call(self.bridge, "vhClearHighlight", lib, cell, other_view)
+                    self._emit(
+                        "stage.highlight",
+                        f"Cleared highlights in {cell}/{other_view}",
+                        lib=lib,
+                        cell=cell,
+                        view=other_view,
+                        clear=True,
+                        items=[],
+                    )
+                except HarnessError:
+                    pass
+            return {"lib": lib, "cell": cell, "view": view, "cleared": True, "matched": 0, "items": []}
+        if not skill_items:
+            raise HarnessError(
+                "E_CONN",
+                "Provide at least one --inst, --net, --bbox, --items-json, or --clear",
+            )
+        clear_first = not bool(params.get("append", False))
+        zoom = bool(params.get("zoom", False))
+        cross_probe = bool(params.get("cross_probe", False))
+
+        counterpart = None
+        if cross_probe and view in ("schematic", "layout"):
+            other_view = "layout" if view == "schematic" else "schematic"
+            other_items = []
+            for item in skill_items:
+                kind, target, _bbox, color, label = item
+                if kind == "inst" and target:
+                    cp = inspect_oa(self.bridge, "inspect.crossprobe", {"lib": lib, "cell": cell, "inst": target})
+                    qinfo = cp.get("query") or {}
+                    if other_view == "layout":
+                        lay_names = [e["name"] for e in (qinfo.get("layout_insts") or []) if e.get("name")]
+                        for ln in lay_names or [target]:
+                            other_items.append(["inst", ln, None, color, label])
+                    else:
+                        sch_nm = (qinfo.get("schematic_inst") or {}).get("name")
+                        if sch_nm:
+                            other_items.append(["inst", sch_nm, None, color, label])
+                elif kind == "net" and target:
+                    other_items.append(["net", target, None, color, label])
+            if other_items:
+                try:
+                    counterpart = self._run_highlight_single(
+                        lib, cell, other_view, other_items, clear_first=clear_first, zoom=False
+                    )
+                except HarnessError:
+                    counterpart = None
+
+        primary = self._run_highlight_single(lib, cell, view, skill_items, clear_first=clear_first, zoom=zoom)
+        return {
+            **primary,
+            **({"counterpart": counterpart} if counterpart is not None else {}),
+        }
+
     def dispatch(self, request: Request):
         self.reap_idle()
         method, params = request.method, request.params
@@ -593,6 +858,10 @@ class Daemon:
                 bbox=bbox,
                 strict=True,
             )
+        if method == "daemon.selection":
+            return self._handle_selection()
+        if method == "daemon.highlight":
+            return self._handle_highlight(params)
         if method == "api.search":
             return search(**params, bridge=self.bridge)
         if method == "inspect.pdk":
@@ -723,6 +992,8 @@ class Daemon:
             "inspect.cell",
             "inspect.cdf",
             "inspect.netlist",
+            "inspect.region",
+            "inspect.crossprobe",
         }:
             raise HarnessError("E_CONN", f"Unknown method: {method}")
         if method == "eval" and params.get("timeout", 30) <= 0:

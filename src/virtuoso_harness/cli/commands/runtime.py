@@ -93,6 +93,40 @@ def register(commands, options):
         focus.add_argument(name)
     focus.add_argument("--inst", help="Instance name to highlight")
     focus.add_argument("--bbox", metavar="X1,Y1,X2,Y2", help="Optional micron bounding box to zoom into")
+    command(
+        daemon,
+        "selection",
+        "daemon.selection",
+        help="Read currently selected objects, nets, CDF params, and viewport bbox from active Virtuoso GUI",
+    )
+    hl = command(
+        daemon,
+        "highlight",
+        "daemon.highlight",
+        help="Draw non-destructive multi-color highlights in Virtuoso GUI and sync SVG overlays to Live Stage",
+    )
+    for name in ("lib", "cell", "view"):
+        hl.add_argument(name)
+    hl.add_argument("--inst", action="append", help="Instance name(s) to highlight (supports 1:N split units)")
+    hl.add_argument("--net", action="append", help="Net name(s) to highlight")
+    hl.add_argument("--bbox", action="append", metavar="X1,Y1,X2,Y2", help="Micron bounding box(es) to highlight")
+    hl.add_argument("--items-json", dest="items", help="JSON array of {kind,target,bbox,color,label} highlight specs")
+    hl.add_argument(
+        "--color",
+        choices=("amber", "yellow", "cyan", "blue", "green", "magenta", "pink", "red", "orange", "purple"),
+        default="cyan",
+        help="Highlight color packet (default: cyan)",
+    )
+    hl.add_argument("--label", help="Optional short annotation label for highlighted target(s)")
+    hl.add_argument("--append", action="store_true", help="Keep existing highlights instead of clearing first")
+    hl.add_argument("--zoom", action="store_true", help="Zoom GUI window to fit highlighted target(s)")
+    hl.add_argument(
+        "--cross-probe",
+        dest="cross_probe",
+        action="store_true",
+        help="Also highlight mapped counterpart(s) in schematic/layout (supports analog 1:N split units)",
+    )
+    hl.add_argument("--clear", action="store_true", help="Clear existing highlights for this cellview")
     jobs = command(daemon, "jobs", "daemon.jobs", help="List recent simulation jobs")
     jobs.add_argument("--limit", type=int, default=30)
     jobs.add_argument("--project", help="Filter jobs to a specific named project workspace")
@@ -293,6 +327,25 @@ def register(commands, options):
     pdk.add_argument("--lib", help="Filter to a specific library name")
     pdk.add_argument("--query", help="Cell name substring or glob pattern (e.g. 'nch*', 'res', 'mim')")
     pdk.add_argument("--limit", type=int, default=40, help="Max matched cells to return (default 40)")
+    region = command(
+        inspect,
+        "region",
+        "inspect.region",
+        help="Spatially query OA instances, nets, layers, and CDF params inside a micron bounding box",
+    )
+    for name in ("lib", "cell", "view"):
+        region.add_argument(name)
+    region.add_argument("--bbox", required=True, metavar="X1,Y1,X2,Y2", help="Micron ROI box x1,y1,x2,y2")
+    xprobe = command(
+        inspect,
+        "crossprobe",
+        "inspect.crossprobe",
+        help="Resolve analog-aware 1:N mapping between schematic instances/nets and layout split units/routing",
+    )
+    xprobe.add_argument("lib")
+    xprobe.add_argument("cell")
+    xprobe.add_argument("--inst", help="Schematic, layout, or hierarchical OP instance name (e.g. XDUT.MNINP)")
+    xprobe.add_argument("--net", help="Net name to cross-probe across schematic and layout")
 
     sim = group("sim", "Queue simulations or DRC/LVS/PEX verification jobs and query results")
     run = command(sim, "run", "sim.run", help="Submit simulation asynchronously (or synchronously with --wait)")

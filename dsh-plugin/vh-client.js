@@ -8,7 +8,15 @@
 
 import { execFile, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, readdirSync, readFileSync, statSync, unlinkSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  statSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, delimiter, dirname, extname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -217,6 +225,7 @@ export class VirtuosoHostService {
         jobs: [],
         lastEventSeq: 0,
         frames: [],
+        highlights: {},
         seenCacheFiles: new Map(),
       };
       this.sessions.set(key, state);
@@ -350,6 +359,19 @@ export class VirtuosoHostService {
     }
   }
 
+  _readSidecarMeta(pngPath) {
+    try {
+      const metaPath = String(pngPath || '').replace(/\.png$/i, '.meta.json');
+      if (metaPath !== pngPath && existsSync(metaPath)) {
+        const parsed = JSON.parse(readFileSync(metaPath, 'utf8'));
+        if (parsed && typeof parsed === 'object') return parsed;
+      }
+    } catch {
+      // ignore missing or malformed sidecar
+    }
+    return {};
+  }
+
   registerLocalArtifact(sessionId, filePath, { title, caption, kind = 'snap', pin = true, metadata = {} } = {}) {
     const state = this._session(sessionId);
     const abs = resolve(filePath);
@@ -360,19 +382,29 @@ export class VirtuosoHostService {
     if (!stat.isFile() || stat.size > MAX_PNG_BYTES) {
       throw new Error(`Invalid or oversized PNG artifact: ${filePath}`);
     }
+    const sidecar = this._readSidecarMeta(abs);
+    const mergedMeta = { ...sidecar, ...(metadata || {}) };
+    const inferredKind =
+      kind && kind !== 'snap'
+        ? kind
+        : mergedMeta.view === 'layout' || mergedMeta.top
+          ? 'layout'
+          : mergedMeta.view === 'schematic'
+            ? 'schematic'
+            : kind || 'snap';
     const id = artifactIdFor(`${abs}:${stat.mtimeMs}`);
     this.artifacts.set(id, { path: abs, sessionId: state.sessionId, mtimeMs: stat.mtimeMs });
     this._pushFrame(state, {
       id: `art-${id}`,
       ts: stat.mtimeMs / 1000,
       kind: 'artifact',
-      subkind: kind,
+      subkind: inferredKind,
       pinned: Boolean(pin),
       title: title || basename(abs),
       caption: caption || '',
       artifactId: id,
-      metadata,
-      ...(kind === 'wave' && state.lastWaveSpec ? { waveSpec: state.lastWaveSpec } : {}),
+      metadata: mergedMeta,
+      ...(inferredKind === 'wave' && state.lastWaveSpec ? { waveSpec: state.lastWaveSpec } : {}),
     });
     this._notify(state.sessionId);
     return { artifactId: id, path: abs, bytes: stat.size };
@@ -480,24 +512,28 @@ export class VirtuosoHostService {
           continue;
         }
         if (item.size > MAX_PNG_BYTES) continue;
+        const low = item.name.toLowerCase();
+        // Interactive review crops live in .vh_cache/ for the Agent without cluttering the design timeline
+        if (low.startsWith('review_crop_')) continue;
         const id = artifactIdFor(`${item.full}:${item.mtimeMs}`);
         this.artifacts.set(id, { path: item.full, sessionId: state.sessionId, mtimeMs: item.mtimeMs });
-        const low = item.name.toLowerCase();
+        const sidecar = this._readSidecarMeta(item.full);
+        const subkind = low.includes('wave')
+          ? 'wave'
+          : low.includes('layout') || sidecar.view === 'layout' || sidecar.top
+            ? 'layout'
+            : low.includes('schem') || sidecar.view === 'schematic'
+              ? 'schematic'
+              : 'snap';
         this._pushFrame(state, {
           id: `art-${id}`,
           ts: item.mtimeMs / 1000,
           kind: 'artifact',
-          subkind: low.includes('wave')
-            ? 'wave'
-            : low.includes('layout')
-              ? 'layout'
-              : low.includes('schem')
-                ? 'schematic'
-                : 'snap',
+          subkind,
           title: item.name,
           caption: 'Local .vh_cache snapshot',
           artifactId: id,
-          metadata: { size: item.size },
+          metadata: { size: item.size, ...sidecar },
         });
         changed = true;
       }
@@ -603,6 +639,17 @@ export class VirtuosoHostService {
             : null;
         if (waveSpec) {
           state.lastWaveSpec = waveSpec;
+        }
+        if (ev.kind === 'stage.highlight') {
+          this._applyHighlightState(state, {
+            lib: evData.lib || '',
+            cell: evData.cell || '',
+            view: evData.view || '',
+            clear: Boolean(evData.clear),
+            items: Array.isArray(evData.items) ? evData.items : [],
+            ts: ev.ts || Date.now() / 1000,
+          });
+          continue;
         }
         if (ev.kind === 'review.card' && evData.card) {
           this._pushFrame(state, {
@@ -719,6 +766,7 @@ export class VirtuosoHostService {
     state.detached = false;
     state.lastEventSeq = 0;
     state.frames = [];
+    state.highlights = {};
     state.seenCacheFiles.clear();
     const snap = await this.refreshSession(sessionId, { includeProfiles: true });
     this._notify(state.sessionId);
@@ -734,6 +782,7 @@ export class VirtuosoHostService {
     state.daemonOutdated = false;
     state.jobs = [];
     state.frames = [];
+    state.highlights = {};
     state.lastEventSeq = 0;
     state.stageMode = 'auto';
     state.activeStageKind = 'virtuoso';
@@ -836,6 +885,7 @@ export class VirtuosoHostService {
     state.detached = false;
     state.lastEventSeq = 0;
     state.frames = [];
+    state.highlights = {};
     state.seenCacheFiles.clear();
     const snap = await this.refreshSession(sessionId, { includeProfiles: true });
     this._notify(state.sessionId);
@@ -1183,6 +1233,253 @@ export class VirtuosoHostService {
     return discoverSshHosts();
   }
 
+  _applyHighlightState(state, { lib = '', cell = '', view = '', clear = false, items = [], ts = Date.now() / 1000 } = {}) {
+    if (!lib || !cell || !view) return;
+    const hKey = `${lib}/${cell}/${view}`;
+    if (clear && (!Array.isArray(items) || items.length === 0)) {
+      delete state.highlights[hKey];
+      return;
+    }
+    const prev = clear ? [] : state.highlights[hKey]?.items || [];
+    state.highlights[hKey] = {
+      lib,
+      cell,
+      view,
+      ts,
+      items: [...prev, ...(Array.isArray(items) ? items : [])],
+    };
+  }
+
+  _resolveSessionCwd(state) {
+    if (!state.cwd && typeof this.resolveCwd === 'function') {
+      try {
+        const resolved = this.resolveCwd(state.sessionId);
+        if (resolved) state.cwd = resolved;
+      } catch {
+        // ignore
+      }
+    }
+    return state.cwd || process.cwd();
+  }
+
+  async getSelection(sessionId) {
+    const state = this._session(sessionId);
+    const res = await this._runVh(['--profile', state.profile, 'daemon', 'selection'], {
+      timeoutMs: 15000,
+    });
+    if (!res.reply.ok) {
+      throw new Error(res.reply.error?.message || 'Failed to read Virtuoso selection');
+    }
+    return res.reply.data;
+  }
+
+  async highlight(
+    sessionId,
+    {
+      lib,
+      cell,
+      view = 'layout',
+      items = null,
+      inst = null,
+      net = null,
+      bbox = null,
+      color = 'cyan',
+      label = '',
+      append = false,
+      zoom = false,
+      crossProbe = false,
+      clear = false,
+    } = {},
+  ) {
+    const state = this._session(sessionId);
+    if (!lib || !cell) throw new Error('lib and cell are required for highlight');
+    const args = ['--profile', state.profile, 'daemon', 'highlight', String(lib), String(cell), String(view || 'layout')];
+    if (clear && (!items || items.length === 0) && !inst && !net && !bbox) {
+      args.push('--clear');
+    } else {
+      if (Array.isArray(items) && items.length > 0) {
+        args.push('--items-json', JSON.stringify(items));
+      }
+      const instList = Array.isArray(inst) ? inst : inst ? [inst] : [];
+      for (const item of instList) {
+        if (String(item || '').trim()) args.push('--inst', String(item).trim());
+      }
+      const netList = Array.isArray(net) ? net : net ? [net] : [];
+      for (const item of netList) {
+        if (String(item || '').trim()) args.push('--net', String(item).trim());
+      }
+      if (Array.isArray(bbox) && bbox.length === 4 && bbox.every((v) => typeof v === 'number')) {
+        args.push('--bbox', bbox.join(','));
+      } else if (typeof bbox === 'string' && bbox.trim()) {
+        args.push('--bbox', bbox.trim());
+      }
+      if (color) args.push('--color', String(color));
+      if (label) args.push('--label', String(label));
+      if (append) args.push('--append');
+      if (zoom) args.push('--zoom');
+    }
+    if (crossProbe) args.push('--cross-probe');
+    const res = await this._runVh(args, { timeoutMs: 30000 });
+    if (!res.reply.ok) {
+      throw new Error(res.reply.error?.message || 'Highlight failed');
+    }
+    const data = res.reply.data || {};
+    if (data.cleared) {
+      this._applyHighlightState(state, { lib, cell, view, clear: true, items: [] });
+      if (crossProbe && (view === 'schematic' || view === 'layout')) {
+        this._applyHighlightState(state, {
+          lib,
+          cell,
+          view: view === 'schematic' ? 'layout' : 'schematic',
+          clear: true,
+          items: [],
+        });
+      }
+    } else {
+      this._applyHighlightState(state, {
+        lib: data.lib || lib,
+        cell: data.cell || cell,
+        view: data.view || view,
+        clear: !append,
+        items: data.items || [],
+      });
+      if (data.counterpart && data.counterpart.view) {
+        this._applyHighlightState(state, {
+          lib: data.counterpart.lib || lib,
+          cell: data.counterpart.cell || cell,
+          view: data.counterpart.view,
+          clear: !append,
+          items: data.counterpart.items || [],
+        });
+      }
+    }
+    const snap = this.snapshot(sessionId);
+    this._notify(state.sessionId);
+    return { result: data, state: snap };
+  }
+
+  async clearHighlight(sessionId, { lib, cell, view = 'layout', crossProbe = true } = {}) {
+    const state = this._session(sessionId);
+    if (!lib || !cell) {
+      // Clear all tracked highlights across active cellviews
+      const entries = Object.values(state.highlights || {});
+      for (const h of entries) {
+        if (h.lib && h.cell && h.view) {
+          try {
+            await this.highlight(sessionId, { lib: h.lib, cell: h.cell, view: h.view, clear: true, crossProbe: false });
+          } catch {
+            // ignore individual clear failures
+          }
+        }
+      }
+      state.highlights = {};
+      const snap = this.snapshot(sessionId);
+      this._notify(state.sessionId);
+      return { cleared: true, state: snap };
+    }
+    return this.highlight(sessionId, { lib, cell, view, clear: true, crossProbe });
+  }
+
+  async queryRegion(sessionId, { lib, cell, view = 'layout', bbox } = {}) {
+    const state = this._session(sessionId);
+    if (!lib || !cell || !bbox) throw new Error('lib, cell, and bbox are required for queryRegion');
+    const bboxStr = Array.isArray(bbox) ? bbox.map((v) => String(v)).join(',') : String(bbox);
+    const res = await this._runVh(
+      ['--profile', state.profile, 'inspect', 'region', String(lib), String(cell), String(view || 'layout'), '--bbox', bboxStr],
+      { timeoutMs: 25000 },
+    );
+    if (!res.reply.ok) {
+      throw new Error(res.reply.error?.message || 'Spatial region query failed');
+    }
+    return res.reply.data;
+  }
+
+  async crossProbe(
+    sessionId,
+    { lib, cell, inst = '', net = '', view = '', highlight = true, zoom = true, color = 'cyan' } = {},
+  ) {
+    const state = this._session(sessionId);
+    if (!lib || !cell) throw new Error('lib and cell are required for crossProbe');
+    const args = ['--profile', state.profile, 'inspect', 'crossprobe', String(lib), String(cell)];
+    if (String(inst || '').trim()) args.push('--inst', String(inst).trim());
+    if (String(net || '').trim()) args.push('--net', String(net).trim());
+    const res = await this._runVh(args, { timeoutMs: 25000 });
+    if (!res.reply.ok) {
+      throw new Error(res.reply.error?.message || 'Cross-probe lookup failed');
+    }
+    const data = res.reply.data || {};
+    let highlightRes = null;
+    if (highlight && data.query?.matched) {
+      const targetView =
+        view ||
+        (data.has_layout ? 'layout' : data.has_schematic ? 'schematic' : '');
+      if (targetView) {
+        try {
+          if (data.query.kind === 'inst') {
+            const label = data.query.schematic_inst?.name || data.query.normalized || String(inst);
+            const targetNames =
+              targetView === 'layout'
+                ? (data.query.layout_insts || []).map((e) => e.name).filter(Boolean)
+                : [data.query.schematic_inst?.name || data.query.normalized].filter(Boolean);
+            if (targetNames.length > 0) {
+              highlightRes = await this.highlight(sessionId, {
+                lib,
+                cell,
+                view: targetView,
+                inst: targetNames,
+                color,
+                label,
+                zoom,
+                crossProbe: true,
+              });
+            }
+          } else if (data.query.kind === 'net' && data.query.net) {
+            highlightRes = await this.highlight(sessionId, {
+              lib,
+              cell,
+              view: targetView,
+              net: data.query.net,
+              color,
+              label: data.query.net,
+              zoom,
+              crossProbe: true,
+            });
+          }
+        } catch {
+          // Cross-probe mapping still returned even if GUI highlight is unavailable
+        }
+      }
+    }
+    return {
+      crossprobe: data,
+      highlight: highlightRes?.result || null,
+      state: highlightRes?.state || this.snapshot(sessionId),
+    };
+  }
+
+  saveReviewCrop(sessionId, { dataUrl, prefix = 'region' } = {}) {
+    const state = this._session(sessionId);
+    const raw = String(dataUrl || '');
+    const m = /^data:image\/png;base64,([A-Za-z0-9+/=]+)$/.exec(raw);
+    if (!m) {
+      throw new Error('Expected a valid base64 PNG dataUrl');
+    }
+    const buf = Buffer.from(m[1], 'base64');
+    if (buf.length === 0 || buf.length > MAX_PNG_BYTES) {
+      throw new Error('Invalid or oversized review crop PNG');
+    }
+    const cwd = this._resolveSessionCwd(state);
+    const cacheDir = join(cwd, '.vh_cache');
+    mkdirSync(cacheDir, { recursive: true, mode: 0o700 });
+    const safePrefix = String(prefix || 'region').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 24) || 'region';
+    const stamp = Date.now();
+    const tag = createHash('sha1').update(buf).digest('hex').slice(0, 8);
+    const name = `review_crop_${safePrefix}_${stamp}_${tag}.png`;
+    const full = join(cacheDir, name);
+    writeFileSync(full, buf);
+    return { path: full, name, bytes: buf.length };
+  }
+
   async focusView(sessionId, { lib, cell, view, inst, bbox } = {}) {
     const state = this._session(sessionId);
     const args = ['--profile', state.profile, 'daemon', 'focus', lib, cell, view];
@@ -1398,6 +1695,7 @@ export class VirtuosoHostService {
       stageMode: state.stageMode,
       activeStageKind: state.stageMode === 'auto' ? state.activeStageKind : state.stageMode,
       frames: state.frames,
+      highlights: state.highlights || {},
     };
   }
 

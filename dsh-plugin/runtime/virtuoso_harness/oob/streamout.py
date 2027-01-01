@@ -192,7 +192,14 @@ class LayoutCache:
                 hide_labels=hide_labels,
                 label_size=label_size,
             )
-            info = dict(render_side=side, cache_hit=hit, export_warnings=entry.warnings)
+            info = dict(
+                lib=ref[0],
+                cell=ref[1],
+                view=ref[2],
+                render_side=side,
+                cache_hit=hit,
+                export_warnings=entry.warnings,
+            )
             if side == "local":
                 return Artifact(dict(info, gds_gzip=plan), entry.compressed())
             png = layout_snap.render(entry.gds, **plan)

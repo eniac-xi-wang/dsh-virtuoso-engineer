@@ -400,6 +400,114 @@ export function registerVirtuosoTools(ctx) {
     }),
   );
 
+  disposers.push(
+    ctx.tools.register({
+      name: 'virtuoso_stage_highlight',
+      description:
+        'Visually ground an explanation by drawing non-destructive multi-color highlights on BOTH the live ' +
+        'Cadence Virtuoso GUI (geCreateHilightSet — never modifies OA or dirties Scratch) AND synchronized SVG ' +
+        'overlays on Live Stage layout/schematic snapshots. Supports multiple instances (including analog 1:N split ' +
+        'units like MNINP -> MNINP_A/MNINP_B), nets, or micron bounding boxes, plus optional schematic<->layout cross-probing.',
+      parameters: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          lib: { type: 'string', description: 'OA library name (typically the active Scratch or formal lib).' },
+          cell: { type: 'string', description: 'OA cell name.' },
+          view: { type: 'string', description: 'Primary OA view name ("layout" or "schematic").' },
+          items: {
+            type: 'array',
+            description: 'Highlight items to draw. Omit with clear=true to clear existing highlights.',
+            items: {
+              type: 'object',
+              additionalProperties: false,
+              properties: {
+                kind: { type: 'string', enum: ['inst', 'net', 'bbox'] },
+                target: { type: 'string', description: 'Instance or net name (for kind="inst" or "net").' },
+                bbox: {
+                  type: 'array',
+                  items: { type: 'number' },
+                  description: 'Micron [x1, y1, x2, y2] box (for kind="bbox").',
+                },
+                color: {
+                  type: 'string',
+                  enum: ['cyan', 'amber', 'yellow', 'green', 'red', 'magenta', 'pink', 'orange', 'purple', 'blue'],
+                },
+                label: { type: 'string', description: 'Short engineering callout label shown on the highlight.' },
+              },
+              required: ['kind'],
+            },
+          },
+          clear: { type: 'boolean', description: 'Clear highlights for this cellview (when items is empty).' },
+          append: { type: 'boolean', description: 'Append to existing highlights instead of replacing (default: false).' },
+          zoom: { type: 'boolean', description: 'Zoom Virtuoso GUI window to fit highlighted targets (default: true).' },
+          cross_probe: {
+            type: 'boolean',
+            description: 'Also resolve analog 1:N mapping and highlight mapped counterpart(s) in schematic/layout.',
+          },
+        },
+        required: ['lib', 'cell', 'view'],
+      },
+      output: {
+        schema: {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            highlighted: { type: 'boolean' },
+            cleared: { type: 'boolean' },
+            lib: { type: 'string' },
+            cell: { type: 'string' },
+            view: { type: 'string' },
+            matched: { type: 'integer' },
+            counterpart_matched: { type: 'integer' },
+          },
+          required: ['highlighted', 'cleared', 'lib', 'cell', 'view', 'matched', 'counterpart_matched'],
+        },
+        render: (_args, value) => [
+          {
+            type: 'text',
+            text: value.cleared
+              ? `Cleared highlights on ${value.lib}/${value.cell}/${value.view}.`
+              : `Highlighted ${value.matched} object(s) in ${value.lib}/${value.cell}/${value.view}` +
+                (value.counterpart_matched > 0
+                  ? ` (+ ${value.counterpart_matched} cross-probed in counterpart view)`
+                  : '') +
+                '.',
+          },
+        ],
+      },
+      async execute(args, exec) {
+        const service = getActiveHostService();
+        const sessionId = exec.agent?.session?.id;
+        if (!service || !sessionId) {
+          throw new Error('Virtuoso host service or session context unavailable');
+        }
+        const cwd = await resolveExecCwd(ctx, exec);
+        service.setSessionCwd(sessionId, cwd);
+        const res = await service.highlight(sessionId, {
+          lib: args.lib,
+          cell: args.cell,
+          view: args.view,
+          items: Array.isArray(args.items) ? args.items : null,
+          clear: Boolean(args.clear),
+          append: Boolean(args.append),
+          zoom: args.zoom !== false,
+          crossProbe: Boolean(args.cross_probe),
+        });
+        const data = res?.result || {};
+        return {
+          highlighted: !data.cleared && Number(data.matched || 0) > 0,
+          cleared: Boolean(data.cleared),
+          lib: String(data.lib || args.lib),
+          cell: String(data.cell || args.cell),
+          view: String(data.view || args.view),
+          matched: Number(data.matched || 0),
+          counterpart_matched: Number(data.counterpart?.matched || 0),
+        };
+      },
+    }),
+  );
+
   return () => {
     for (const dispose of disposers) {
       try {
