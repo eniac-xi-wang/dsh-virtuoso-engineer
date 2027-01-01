@@ -945,10 +945,13 @@ export class VirtuosoHostService {
     this._notify(state.sessionId);
 
     if (mode === 'agent' && notifyAgent && typeof this.onFollowup === 'function') {
+      const activeProj = snap?.status?.project || '';
+      const activeWs = snap?.status?.workspace || '';
       const msg =
         `[Virtuoso Harness human handback]\n` +
-        `Human control ended on profile "${state.profile}". ` +
-        `Run \`vh daemon status\` and \`vh ws diff\` before relying on or editing the current Scratch state.`;
+        `Human control ended on profile "${state.profile}"` +
+        (activeProj ? ` (active project: "${activeProj}", scratch: "${activeWs}")` : '') +
+        `. Run \`vh daemon status\` and \`vh ws diff\` on the active project before relying on or editing Scratch.`;
       Promise.resolve(this.onFollowup(state.sessionId, msg)).catch(() => {});
     }
     return snap;

@@ -375,7 +375,10 @@ procedure(vhGuiActive()
 )
 
 procedure(vhGraphicWindows()
-  setof(w hiGetWindowList() car(errset(hiGetWindowType(w) nil)) == "graphics")
+  setof(w hiGetWindowList()
+    or(
+      car(errset(hiGetWidgetType(w) nil)) == "graphics"
+      car(errset(geGetEditCellView(w) nil))))
 )
 
 procedure(vhValidWin(w)
@@ -593,7 +596,9 @@ procedure(vhLeaveHuman(discardUnsaved @optional saveUnsaved)
         foreach(w vhGraphicWindows()
           cv = car(errset(geGetEditCellView(w) nil))
           when(cv && member(cv~>mode '("a" "w")) && !dbIsCellViewModified(cv)
-            unless(car(errset(geChangeEditMode("r" w) nil))
+            errset(geChangeEditMode("r" w) nil)
+            cv = car(errset(geGetEditCellView(w) nil))
+            when(cv && member(cv~>mode '("a" "w"))
               errset(hiCloseWindow(w) nil)))))
       vhControlMode = "agent"
       list("ok" nil))
@@ -666,7 +671,7 @@ procedure(vhCounter(lib cell view)
     else
       open = car(setof(c dbGetOpenCellViews()
         c~>libName == lib && c~>cellName == cell && c~>viewName == view))
-      if(open && open~>mode == "r" && !dbIsCellViewModified(open) then
+      if(open && !dbIsCellViewModified(open) then
         dbGetCellViewCounter(open)
       else
         vhAssertClosed(lib cell view)
