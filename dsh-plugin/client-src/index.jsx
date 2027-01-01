@@ -1210,7 +1210,7 @@ function ProjectMenu({ sessionId, store, status, busy, onOpenNewProject, onSwitc
   };
 
   return (
-    <div ref={wrapRef} className="vh-env-menu">
+    <div ref={wrapRef} className="vh-env-wrap">
       <button
         type="button"
         className="vh-env-trigger"
@@ -1223,13 +1223,13 @@ function ProjectMenu({ sessionId, store, status, busy, onOpenNewProject, onSwitc
           setMenuErr(null);
         }}
       >
-        <span className="vh-hint" style={{ fontSize: 10.5 }}>{t.projLabel}:</span>
-        <span className="vh-env-trigger-label">{activeProj || t.projNone}</span>
+        <span className="vh-hint" style={{ fontSize: 10.5, flex: 'none' }}>{t.projLabel}:</span>
+        <span className="vh-env-trigger-name">{activeProj || t.projNone}</span>
         <span className="vh-env-caret" aria-hidden="true">▾</span>
       </button>
 
       {open && (
-        <div className="vh-env-dropdown" role="menu">
+        <div className="vh-env-menu" role="menu">
           <div className="vh-env-section-title">{t.projMenuHeader}</div>
           {projects.length === 0 ? (
             <div className="vh-hint" style={{ padding: '4px 10px 6px' }}>{t.projNone}</div>
