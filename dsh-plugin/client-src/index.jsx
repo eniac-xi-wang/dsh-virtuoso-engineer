@@ -2340,8 +2340,8 @@ function ArtifactViewport({
     return (
       <div className="vh-artifact-view">
         <div className="vh-artifact-toolbar">
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0, flexWrap: 'wrap' }}>
-            <span className="vh-badge vh-badge-artifact">
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0, flex: '1 1 0', overflow: 'hidden' }}>
+            <span className="vh-badge vh-badge-artifact" style={{ flex: 'none' }}>
               {frame.subkind === 'wave'
                 ? lang === 'zh' ? '波形图' : 'Wave'
                 : frame.subkind === 'layout'
@@ -2350,17 +2350,19 @@ function ArtifactViewport({
                     ? t.badgeSchematic
                     : lang === 'zh' ? '切图' : 'Snap'}
             </span>
-            <span className="vh-value">{friendlyFrameTitle(frame, lang)}</span>
+            <span className="vh-value" style={{ minWidth: 0 }}>{friendlyFrameTitle(frame, lang)}</span>
             {matchedHighlights.length > 0 && (
-              <span className="vh-badge vh-pill-info">
+              <span className="vh-badge vh-pill-info" style={{ flex: 'none' }}>
                 {t.reviewHighlightCount(matchedHighlights.length)}
               </span>
             )}
             {frame.caption && frame.caption !== 'Local .vh_cache snapshot' && (
-              <span className="vh-hint">· {frame.caption}</span>
+              <span className="vh-hint" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 }}>
+                · {frame.caption}
+              </span>
             )}
           </div>
-          <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 4, flex: 'none' }}>
             {onToggleRegionMode && (
               <button
                 type="button"
@@ -2924,15 +2926,6 @@ function LiveStageCore({ sessionId, store, visible, variant = 'sidebar', bindRef
               }}
             />
           )}
-          {!showWelcomeHub && (
-            <span
-              className={`vh-badge ${
-                isHuman ? 'vh-badge-human' : showVnc ? 'vh-badge-watch' : 'vh-badge-artifact'
-              }`}
-            >
-              {isHuman ? t.badgeHumanFull : showVnc ? t.badgeLiveWatch : t.badgeStageWave}
-            </span>
-          )}
           {headerCaption && (
             <span className="vh-stage-caption" title={headerCaption}>
               {headerCaption}
@@ -2963,86 +2956,15 @@ function LiveStageCore({ sessionId, store, visible, variant = 'sidebar', bindRef
             </div>
           )}
 
-          {running && (
-            <>
-              <button
-                type="button"
-                className="vh-btn vh-btn-sm"
-                disabled={busy}
-                onClick={() => setActiveModal('libs')}
-              >
-                {t.btnLibs}
-              </button>
-              {status?.workspace && (
-                <button
-                  type="button"
-                  className="vh-btn vh-btn-sm"
-                  disabled={busy}
-                  onClick={() => setActiveModal('draft')}
-                >
-                  {t.btnDraftCommit}
-                </button>
-              )}
-            </>
-          )}
-
           {running && guiMode && (
-            <>
-              <button
-                type="button"
-                className="vh-btn vh-btn-sm vh-btn-review-accent"
-                disabled={busy}
-                title={t.btnAskSelectionTitle}
-                onClick={() => void handleAskSelection()}
-              >
-                {t.btnAskSelection}
-              </button>
-              {showVnc && (
-                <button
-                  type="button"
-                  className={`vh-btn vh-btn-sm ${regionMode ? 'vh-btn-review-active' : 'vh-btn-review-accent'}`}
-                  disabled={busy}
-                  title={t.btnAskRegionTitle}
-                  onClick={() => setRegionMode((v) => !v)}
-                >
-                  {regionMode ? t.btnAskRegionActive : t.btnAskRegion}
-                </button>
-              )}
-              {hasAnyHighlights && (
-                <button
-                  type="button"
-                  className="vh-btn vh-btn-sm"
-                  disabled={busy}
-                  onClick={() => void handleClearHighlights()}
-                >
-                  {t.btnClearHighlights}
-                </button>
-              )}
-              <button
-                type="button"
-                className="vh-btn vh-btn-sm"
-                disabled={busy}
-                onClick={handleRefocus}
-              >
-                {t.btnFit}
-              </button>
-              <button
-                type="button"
-                className={`vh-btn vh-btn-sm ${autoFollow ? 'vh-btn-active' : ''}`}
-                disabled={busy}
-                onClick={handleAutoFollow}
-              >
-                {autoFollow ? t.btnFollowOn : t.btnFollowOff}
-              </button>
-              <button
-                type="button"
-                className={`vh-btn vh-btn-sm ${isHuman ? 'vh-btn-amber' : 'vh-btn-primary'}`}
-                disabled={busy}
-                onClick={() => handleModeSwitch(isHuman ? 'agent' : 'human')}
-              >
-                {busy ? '...' : isHuman ? t.btnHandBack : t.btnTakeOver}
-              </button>
-            </>
+            <button
+              type="button"
+              className={`vh-btn vh-btn-sm ${isHuman ? 'vh-btn-amber' : 'vh-btn-primary'}`}
+              disabled={busy}
+              onClick={() => handleModeSwitch(isHuman ? 'agent' : 'human')}
+            >
+              {busy ? '...' : isHuman ? t.btnHandBack : t.btnTakeOver}
+            </button>
           )}
 
           {variant === 'conversation' && onOpenSplit && !isFullscreen && (
@@ -3053,7 +2975,7 @@ function LiveStageCore({ sessionId, store, visible, variant = 'sidebar', bindRef
 
           <button
             type="button"
-            className={`vh-btn vh-btn-sm ${isFullscreen ? 'vh-btn-active' : ''}`}
+            className={`vh-btn vh-btn-sm vh-btn-icon ${isFullscreen ? 'vh-btn-active' : ''}`}
             title={isFullscreen ? t.btnExitFs : t.btnFullscreen}
             onClick={toggleFullscreen}
           >
@@ -3062,7 +2984,7 @@ function LiveStageCore({ sessionId, store, visible, variant = 'sidebar', bindRef
 
           <button
             type="button"
-            className="vh-btn vh-btn-sm"
+            className="vh-btn vh-btn-sm vh-btn-icon"
             title={t.btnReconnect}
             onClick={() => {
               void store.refresh(sessionId, true);
@@ -3073,6 +2995,99 @@ function LiveStageCore({ sessionId, store, visible, variant = 'sidebar', bindRef
           </button>
         </div>
       </div>
+
+      {running && !isHuman && (
+        <div className="vh-stage-subbar">
+          <div className="vh-subbar-group">
+            <button
+              type="button"
+              className="vh-subbar-btn"
+              disabled={busy}
+              onClick={() => setActiveModal('libs')}
+            >
+              {t.btnLibs}
+            </button>
+            {status?.workspace && (
+              <button
+                type="button"
+                className="vh-subbar-btn"
+                disabled={busy}
+                onClick={() => setActiveModal('draft')}
+              >
+                {t.btnDraftCommit}
+              </button>
+            )}
+            {guiMode && (
+              <>
+                <span className="vh-subbar-sep" aria-hidden="true" />
+                <button
+                  type="button"
+                  className="vh-subbar-btn vh-subbar-btn-review"
+                  disabled={busy}
+                  title={t.btnAskSelectionTitle}
+                  onClick={() => void handleAskSelection()}
+                >
+                  {t.btnAskSelection}
+                </button>
+                {showVnc && (
+                  <button
+                    type="button"
+                    className={`vh-subbar-btn ${regionMode ? 'vh-subbar-btn-active' : 'vh-subbar-btn-review'}`}
+                    disabled={busy}
+                    title={t.btnAskRegionTitle}
+                    onClick={() => setRegionMode((v) => !v)}
+                  >
+                    {regionMode ? t.btnAskRegionActive : t.btnAskRegion}
+                  </button>
+                )}
+                {hasAnyHighlights && (
+                  <button
+                    type="button"
+                    className="vh-subbar-btn"
+                    disabled={busy}
+                    onClick={() => void handleClearHighlights()}
+                  >
+                    {t.btnClearHighlights}
+                  </button>
+                )}
+              </>
+            )}
+          </div>
+
+          <div className="vh-subbar-group">
+            {guiMode && (
+              <>
+                <button
+                  type="button"
+                  className="vh-subbar-btn"
+                  disabled={busy}
+                  onClick={handleRefocus}
+                >
+                  {t.btnFit}
+                </button>
+                <button
+                  type="button"
+                  className="vh-subbar-btn vh-subbar-toggle"
+                  data-on={String(autoFollow)}
+                  disabled={busy}
+                  onClick={handleAutoFollow}
+                >
+                  <span className="vh-subbar-dot" aria-hidden="true" />
+                  <span>{autoFollow ? t.btnFollowOn : t.btnFollowOff}</span>
+                </button>
+              </>
+            )}
+            {!showWelcomeHub && (
+              <span
+                className={`vh-badge ${showVnc ? 'vh-badge-watch' : 'vh-badge-artifact'}`}
+                style={{ fontSize: 10.5, padding: '1px 7px' }}
+              >
+                {showVnc ? t.badgeLiveWatch : t.badgeStageWave}
+              </span>
+            )}
+          </div>
+        </div>
+      )}
 
       {state.isVirtuosoPreset === false && !dismissPresetTip && (
         <div className="vh-preset-banner">
@@ -3085,53 +3100,75 @@ function LiveStageCore({ sessionId, store, visible, variant = 'sidebar', bindRef
 
       {isHuman && (
         <div className="vh-stage-banner">
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-            <span>{t.humanBannerText}</span>
-            <div className="vh-cadence-bar">
+          <div className="vh-subbar-group">
+            <span className="vh-badge vh-badge-human" style={{ fontSize: 10.5, padding: '1px 7px' }}>
+              {t.badgeHuman}
+            </span>
+            <button
+              type="button"
+              className="vh-btn vh-btn-sm vh-btn-primary"
+              disabled={busy}
+              onClick={() => handleCadenceAction('check_save')}
+            >
+              {t.cadenceCheckSave}
+            </button>
+            <button
+              type="button"
+              className="vh-btn vh-btn-sm"
+              disabled={busy}
+              onClick={() => handleCadenceAction('fit')}
+            >
+              {t.cadenceFit}
+            </button>
+            <button
+              type="button"
+              className="vh-btn vh-btn-sm"
+              disabled={busy}
+              onClick={() => handleCadenceAction('undo')}
+            >
+              {t.cadenceUndo}
+            </button>
+            <button
+              type="button"
+              className="vh-btn vh-btn-sm"
+              disabled={busy}
+              onClick={() => handleCadenceAction('lib_manager')}
+            >
+              {t.cadenceLibMgr}
+            </button>
+            <span className="vh-subbar-sep" aria-hidden="true" />
+            <button
+              type="button"
+              className="vh-btn vh-btn-sm vh-btn-review-accent"
+              disabled={busy}
+              title={t.btnAskSelectionTitle}
+              onClick={() => void handleAskSelection()}
+            >
+              {t.btnAskSelection}
+            </button>
+            {showVnc && (
               <button
                 type="button"
-                className="vh-btn vh-btn-sm vh-btn-primary"
+                className={`vh-btn vh-btn-sm ${regionMode ? 'vh-btn-review-active' : 'vh-btn-review-accent'}`}
                 disabled={busy}
-                onClick={() => handleCadenceAction('check_save')}
+                title={t.btnAskRegionTitle}
+                onClick={() => setRegionMode((v) => !v)}
               >
-                {t.cadenceCheckSave}
+                {regionMode ? t.btnAskRegionActive : t.btnAskRegion}
               </button>
+            )}
+            {hasAnyHighlights && (
               <button
                 type="button"
                 className="vh-btn vh-btn-sm"
                 disabled={busy}
-                onClick={() => handleCadenceAction('fit')}
+                onClick={() => void handleClearHighlights()}
               >
-                {t.cadenceFit}
+                {t.btnClearHighlights}
               </button>
-              <button
-                type="button"
-                className="vh-btn vh-btn-sm"
-                disabled={busy}
-                onClick={() => handleCadenceAction('undo')}
-              >
-                {t.cadenceUndo}
-              </button>
-              <button
-                type="button"
-                className="vh-btn vh-btn-sm"
-                disabled={busy}
-                onClick={() => handleCadenceAction('lib_manager')}
-              >
-                {t.cadenceLibMgr}
-              </button>
-              <button
-                type="button"
-                className="vh-btn vh-btn-sm vh-btn-review-accent"
-                disabled={busy}
-                title={t.btnAskSelectionTitle}
-                onClick={() => void handleAskSelection()}
-              >
-                {t.btnAskSelection}
-              </button>
-            </div>
+            )}
           </div>
-          <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5, cursor: 'pointer' }}>
+          <label className="vh-subbar-group" style={{ cursor: 'pointer', gap: 5 }}>
             <input
               type="checkbox"
               checked={notifyOnHandback}
