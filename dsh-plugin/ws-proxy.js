@@ -255,21 +255,58 @@ export function acceptWebSocket(req, socket, head, { protocols = [] } = {}) {
   return ws;
 }
 
+// Strictly read-only navigation & selection keysym whitelist allowed during Read-Only Browse mode.
+// Cadence Virtuoso itself ALSO enforces ?mode "r" on the preview window (defense in depth).
+const READONLY_SAFE_KEYSYMS = new Set([
+  0xff1b, // Escape (deselect / cancel)
+  0xffe1, // Shift_L (additive select)
+  0xffe2, // Shift_R
+  0xffe3, // Control_L (toggle select / scroll zoom)
+  0xffe4, // Control_R
+  0x0066, // f (Fit view)
+  0x0046, // F
+  0x007a, // z (Zoom box)
+  0x005a, // Z
+  0x002b, // + (Zoom in)
+  0x002d, // - (Zoom out)
+  0xff51, // Left arrow (pan)
+  0xff52, // Up arrow
+  0xff53, // Right arrow
+  0xff54, // Down arrow
+]);
+
 /**
  * RFB 3.8 Client-to-Server message parser & security gate.
  *
- * When allowInput() returns false (Watch / Agent mode), all keyboard, pointer,
- * clipboard, and QEMU extended key messages are dropped before reaching VNC.
+ * - Full Human Edit mode (allowInput() === true): forwards all pointer, keyboard, and clipboard messages.
+ * - Read-Only Browse mode (allowPointerReadOnly() === true): forwards PointerEvent (zoom/pan/click-select)
+ *   and strictly read-only navigation/modifier keysyms while blocking all write keys and clipboard.
+ * - Locked Watch mode (both false): drops all input messages before reaching VNC.
  */
 export class RfbInputGate {
-  constructor({ allowInput, onForward, onDrop, onProtocolError }) {
+  constructor({ allowInput, allowPointerReadOnly, onForward, onDrop, onProtocolError }) {
     this.allowInput = allowInput;
+    this.allowPointerReadOnly = allowPointerReadOnly || (() => false);
     this.onForward = onForward;
     this.onDrop = onDrop || (() => {});
     this.onProtocolError = onProtocolError || (() => {});
     this.phase = 'version'; // version (12B) -> security (1B) -> clientInit (1B) -> messages
     this.buf = Buffer.alloc(0);
     this.droppedCount = 0;
+  }
+
+  _isReadOnlyFrameAllowed(parsed, frame) {
+    if (!this.allowPointerReadOnly()) return false;
+    if (parsed.type === 5) return true; // PointerEvent (zoom / pan / click-select)
+    if (parsed.type === 4 && frame.length >= 8) {
+      const keySym = frame.readUInt32BE(4);
+      return READONLY_SAFE_KEYSYMS.has(keySym);
+    }
+    if (parsed.type === 255 && frame.length >= 12 && frame[1] === 0) {
+      const keySym = frame.readUInt32BE(4);
+      return READONLY_SAFE_KEYSYMS.has(keySym);
+    }
+    return false;
   }
 
   push(chunk) {
@@ -313,7 +350,7 @@ export class RfbInputGate {
       const frame = this.buf.subarray(0, parsed.len);
       this.buf = this.buf.subarray(parsed.len);
 
-      if (parsed.isInput && !this.allowInput()) {
+      if (parsed.isInput && !this.allowInput() && !this._isReadOnlyFrameAllowed(parsed, frame)) {
         this.droppedCount += 1;
         this.onDrop(parsed.type);
         continue;

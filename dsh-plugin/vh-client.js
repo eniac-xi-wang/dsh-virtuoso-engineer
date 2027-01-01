@@ -1538,6 +1538,13 @@ export class VirtuosoHostService {
     return state?.status?.control_mode === 'human' && state?.status?.controller === state.sessionId;
   }
 
+  isInspectBrowseAllowed(sessionId) {
+    const state = this.sessions.get(String(sessionId || 'default'));
+    if (!state || state.detached || !state.status?.running) return false;
+    // Allow safe read-only pointer/navigation in Agent mode (Virtuoso window is ?mode "r")
+    return state.status.control_mode !== 'human' && state.status.display_mode === 'gui';
+  }
+
   async openDisplayTunnel(sessionId) {
     const state = this._session(sessionId);
     const profile = state.profile;

@@ -11,6 +11,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExtern
 import RFB from '@novnc/novnc';
 import { InteractiveWaveViewport } from './wave-viewer.jsx';
 import {
+  FloatingSelectionPill,
   HighlightSvgOverlay,
   ReviewComposerBar,
   matchHighlightsForMeta,
@@ -475,7 +476,9 @@ function createVirtuosoClientStore(ctx) {
 
     async askReview(sessionId, opts) {
       const entry = getEntry(sessionId);
-      return rpc('askReview', { sessionId: entry.sessionId, ...(opts || {}) });
+      const res = await rpc('askReview', { sessionId: entry.sessionId, ...(opts || {}) });
+      if (res?.state) publish(entry, res.state);
+      return res;
     },
 
     async getArtifact(sessionId, artifactId) {
@@ -1662,17 +1665,21 @@ function VirtuosoVncViewport({
   visible,
   connectEpoch,
   onReconnect,
-  onTakeOver,
   regionMode = false,
   onRegionCaptured,
+  onCanvasActivity,
+  liveSelection = null,
+  hideSelectionPill = false,
+  onAskSelection,
+  onCrossProbe,
+  onDismissSelection,
 }) {
   const { lang, t } = useMemo(() => getTranslator(), []);
   const hostRef = useRef(null);
   const rfbRef = useRef(null);
-  const toastTimerRef = useRef(null);
+  const activityTimerRef = useRef(null);
   const [connState, setConnState] = useState('connecting');
   const [connDetail, setConnDetail] = useState('');
-  const [watchToast, setWatchToast] = useState(false);
   const [dragBox, setDragBox] = useState(null);
 
   useEffect(() => {
@@ -1692,7 +1699,9 @@ function VirtuosoVncViewport({
       rfb.scaleViewport = true;
       rfb.resizeSession = true;
       rfb.background = '#0a0d12';
-      rfb.viewOnly = !isHuman;
+      // Always allow pointer interaction: in Agent mode Virtuoso is ?mode "r" and Host RFB gate
+      // enforces strictly read-only zoom/pan/click-select; in Human mode full editing is active.
+      rfb.viewOnly = false;
       rfbRef.current = rfb;
 
       rfb.addEventListener('connect', () => {
@@ -1700,6 +1709,7 @@ function VirtuosoVncViewport({
           setConnState('connected');
           setConnDetail('');
           if (isHuman) rfb.focus();
+          setTimeout(() => onCanvasActivity?.(), 350);
         }
       });
       rfb.addEventListener('disconnect', (evt) => {
@@ -1736,28 +1746,26 @@ function VirtuosoVncViewport({
   useEffect(() => {
     const rfb = rfbRef.current;
     if (!rfb) return;
-    rfb.viewOnly = !isHuman;
-    if (isHuman) {
-      setWatchToast(false);
-      if (connState === 'connected') {
-        try {
-          rfb.focus();
-        } catch {
-          // ignore
-        }
+    rfb.viewOnly = false;
+    if (isHuman && connState === 'connected') {
+      try {
+        rfb.focus();
+      } catch {
+        // ignore
       }
     }
   }, [isHuman, connState]);
 
   useEffect(() => () => {
-    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    if (activityTimerRef.current) clearTimeout(activityTimerRef.current);
   }, []);
 
-  const handleWatchInteractAttempt = () => {
-    if (isHuman || regionMode || connState !== 'connected') return;
-    setWatchToast(true);
-    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
-    toastTimerRef.current = setTimeout(() => setWatchToast(false), 4500);
+  const scheduleSelectionSync = () => {
+    if (regionMode || connState !== 'connected' || typeof onCanvasActivity !== 'function') return;
+    if (activityTimerRef.current) clearTimeout(activityTimerRef.current);
+    activityTimerRef.current = setTimeout(() => {
+      onCanvasActivity();
+    }, 260);
   };
 
   const handleRegionDown = (e) => {
@@ -1823,11 +1831,16 @@ function VirtuosoVncViewport({
     onRegionCaptured?.({ cropDataUrl, cropPx });
   };
 
+  const showSelPill = Boolean(
+    connState === 'connected' && !regionMode && !hideSelectionPill && liveSelection?.selection_count > 0,
+  );
+
   return (
     <div
       className="vh-vnc-wrap"
       data-mode={isHuman ? 'control' : 'watch'}
-      onMouseDownCapture={handleWatchInteractAttempt}
+      onMouseUpCapture={scheduleSelectionSync}
+      onKeyUpCapture={scheduleSelectionSync}
     >
       <div ref={hostRef} className="vh-vnc-canvas" />
       {connState === 'connected' && regionMode && (
@@ -1852,24 +1865,16 @@ function VirtuosoVncViewport({
           )}
         </div>
       )}
-      {connState === 'connected' && !isHuman && !regionMode && !watchToast && (
-        <div className="vh-vnc-overlay">{t.watchOverlayHint}</div>
+      {showSelPill && (
+        <FloatingSelectionPill
+          selection={liveSelection}
+          onAsk={onAskSelection}
+          onCrossProbe={onCrossProbe}
+          onDismiss={onDismissSelection}
+        />
       )}
-      {connState === 'connected' && !isHuman && watchToast && (
-        <div className="vh-vnc-toast">
-          <span>{t.watchClickToast}</span>
-          <button
-            type="button"
-            className="vh-btn vh-btn-amber vh-btn-sm"
-            onClick={(e) => {
-              e.stopPropagation();
-              setWatchToast(false);
-              onTakeOver?.();
-            }}
-          >
-            {t.watchTakeOverNow}
-          </button>
-        </div>
+      {connState === 'connected' && !isHuman && !regionMode && !showSelPill && !hideSelectionPill && (
+        <div className="vh-vnc-overlay">{t.watchOverlayHint}</div>
       )}
       {connState !== 'connected' && (
         <div
@@ -2494,6 +2499,9 @@ function LiveStageCore({ sessionId, store, visible, variant = 'sidebar', bindRef
   const [dismissPresetTip, setDismissPresetTip] = useState(false);
   const [regionMode, setRegionMode] = useState(false);
   const [reviewDraft, setReviewDraft] = useState(null);
+  const [liveSelection, setLiveSelection] = useState(null);
+  const [selDismissedSig, setSelDismissedSig] = useState('');
+  const selSyncInFlightRef = useRef(false);
 
   useEffect(() => {
     if (!regionMode || typeof window === 'undefined') return undefined;
@@ -2703,28 +2711,50 @@ function LiveStageCore({ sessionId, store, visible, variant = 'sidebar', bindRef
     [state.highlights],
   );
 
-  const handleAskSelection = async () => {
-    setBusy(true);
-    setModeError(null);
+  const selectionSig = (sel) => {
+    if (!sel || !sel.selection_count) return '';
+    const keys = (sel.items || [])
+      .slice(0, 8)
+      .map((i) => `${i.obj_type}:${i.name || i.net || i.label || ''}`)
+      .join('|');
+    return `${sel.lib || ''}/${sel.cell || ''}/${sel.view || ''}:${sel.selection_count}:${keys}`;
+  };
+
+  const syncLiveSelection = useCallback(async () => {
+    if (!running || !guiMode || selSyncInFlightRef.current) return;
+    selSyncInFlightRef.current = true;
     try {
       const sel = await store.getSelection(sessionId);
-      if (!sel || !sel.selection_count) {
-        showQuickToast(t.reviewNoSelection);
-        return;
+      if (sel && sel.selection_count > 0) {
+        setLiveSelection(sel);
+      } else {
+        setLiveSelection(null);
+        setSelDismissedSig('');
       }
-      setRegionMode(false);
-      setReviewDraft({
-        id: `sel-${Date.now()}`,
-        mode: 'selection',
-        loading: false,
-        cropDataUrl: null,
-        context: sel,
-      });
-    } catch (err) {
-      setModeError(translateError(err?.message || String(err), lang));
+    } catch {
+      // silent background sync
     } finally {
-      setBusy(false);
+      selSyncInFlightRef.current = false;
     }
+  }, [running, guiMode, store, sessionId]);
+
+  const activeLiveSelection = useMemo(() => {
+    if (!liveSelection || !liveSelection.selection_count) return null;
+    const sig = selectionSig(liveSelection);
+    if (selDismissedSig && selDismissedSig === sig) return null;
+    return liveSelection;
+  }, [liveSelection, selDismissedSig]);
+
+  const handleOpenSelectionReview = (sel) => {
+    if (!sel || !sel.selection_count) return;
+    setRegionMode(false);
+    setReviewDraft({
+      id: `sel-${Date.now()}`,
+      mode: 'selection',
+      loading: false,
+      cropDataUrl: null,
+      context: sel,
+    });
   };
 
   const handleVncRegionCaptured = async ({ cropDataUrl, cropPx }) => {
@@ -2904,11 +2934,15 @@ function LiveStageCore({ sessionId, store, visible, variant = 'sidebar', bindRef
             onRequestStopDaemon={() => setActiveModal('stop-confirm')}
             onDetached={() => {
               setSelectedFrameId(null);
+              setLiveSelection(null);
+              setReviewDraft(null);
               setModeError(null);
               setUnsavedPrompt(false);
             }}
             onSwitched={() => {
               setSelectedFrameId(null);
+              setLiveSelection(null);
+              setReviewDraft(null);
               setModeError(null);
               setConnectEpoch((n) => n + 1);
             }}
@@ -3017,18 +3051,9 @@ function LiveStageCore({ sessionId, store, visible, variant = 'sidebar', bindRef
                 {t.btnDraftCommit}
               </button>
             )}
-            {guiMode && (
+            {guiMode && (showVnc || hasAnyHighlights) && (
               <>
                 <span className="vh-subbar-sep" aria-hidden="true" />
-                <button
-                  type="button"
-                  className="vh-subbar-btn vh-subbar-btn-review"
-                  disabled={busy}
-                  title={t.btnAskSelectionTitle}
-                  onClick={() => void handleAskSelection()}
-                >
-                  {t.btnAskSelection}
-                </button>
                 {showVnc && (
                   <button
                     type="button"
@@ -3136,16 +3161,7 @@ function LiveStageCore({ sessionId, store, visible, variant = 'sidebar', bindRef
             >
               {t.cadenceLibMgr}
             </button>
-            <span className="vh-subbar-sep" aria-hidden="true" />
-            <button
-              type="button"
-              className="vh-btn vh-btn-sm vh-btn-review-accent"
-              disabled={busy}
-              title={t.btnAskSelectionTitle}
-              onClick={() => void handleAskSelection()}
-            >
-              {t.btnAskSelection}
-            </button>
+            {(showVnc || hasAnyHighlights) && <span className="vh-subbar-sep" aria-hidden="true" />}
             {showVnc && (
               <button
                 type="button"
@@ -3226,11 +3242,16 @@ function LiveStageCore({ sessionId, store, visible, variant = 'sidebar', bindRef
             connectEpoch={connectEpoch}
             regionMode={regionMode}
             onRegionCaptured={(payload) => void handleVncRegionCaptured(payload)}
+            onCanvasActivity={() => void syncLiveSelection()}
+            liveSelection={activeLiveSelection}
+            hideSelectionPill={Boolean(reviewDraft)}
+            onAskSelection={handleOpenSelectionReview}
+            onCrossProbe={(opts) => void handleCrossProbe(opts)}
+            onDismissSelection={() => setSelDismissedSig(selectionSig(liveSelection))}
             onReconnect={() => {
               void store.refresh(sessionId, true);
               setConnectEpoch((n) => n + 1);
             }}
-            onTakeOver={() => handleModeSwitch('human')}
           />
         ) : showWelcomeHub ? (
           <div className="vh-empty vh-empty-hub">
@@ -3304,6 +3325,7 @@ function LiveStageCore({ sessionId, store, visible, variant = 'sidebar', bindRef
           sessionId={sessionId}
           store={store}
           draft={reviewDraft}
+          isHuman={isHuman}
           onClose={() => setReviewDraft(null)}
           onSent={(msg) => showQuickToast(msg)}
           onCrossProbe={(opts) => void handleCrossProbe(opts)}

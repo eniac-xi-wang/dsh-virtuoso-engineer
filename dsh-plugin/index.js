@@ -474,6 +474,15 @@ export function apply(ctx, config = {}) {
             if (!question) {
               return makeRpcError('virtuoso/invalid-prompt', 'Question is empty');
             }
+            let handedBackState = null;
+            if (Boolean(body.handBack) && service.isHumanControlFor(sessionId)) {
+              handedBackState = await service.setMode(sessionId, {
+                mode: 'agent',
+                saveUnsaved: Boolean(body.saveUnsaved),
+                discardUnsaved: Boolean(body.discardUnsaved),
+                notifyAgent: false,
+              });
+            }
             let cropInfo = null;
             if (typeof body.cropDataUrl === 'string' && body.cropDataUrl.startsWith('data:image/png;base64,')) {
               try {
@@ -520,6 +529,7 @@ export function apply(ctx, config = {}) {
                 needFirstMessage: !delivered,
                 suggestedPrompt: fullText,
                 cropPath: cropInfo?.path || null,
+                ...(handedBackState ? { state: handedBackState } : {}),
               },
             };
           }
@@ -645,6 +655,7 @@ export function apply(ctx, config = {}) {
           unixSock = connectTunnelEndpoint(tunnel.localSocket);
           const gate = new RfbInputGate({
             allowInput: () => service.isHumanControlFor(sessionId),
+            allowPointerReadOnly: () => service.isInspectBrowseAllowed(sessionId),
             onForward: (buf) => {
               if (unixSock && !unixSock.destroyed && unixSock.writable) {
                 unixSock.write(buf, (err) => {

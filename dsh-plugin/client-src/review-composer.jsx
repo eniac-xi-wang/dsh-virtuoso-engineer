@@ -171,12 +171,103 @@ export function HighlightSvgOverlay({ items, metadata }) {
 }
 
 /**
+ * Auto-floating bottom pill shown whenever the user clicks/selects an object in Virtuoso
+ * (works in BOTH default Read-Only Browse mode and Human Edit mode).
+ */
+export function FloatingSelectionPill({ selection, onAsk, onCrossProbe, onDismiss }) {
+  const { t } = useMemo(() => getTranslator(), []);
+  if (!selection || !selection.selection_count || !Array.isArray(selection.items) || selection.items.length === 0) {
+    return null;
+  }
+  const items = selection.items;
+  const first = items[0];
+  const primaryName = first.name || first.label || first.net || first.obj_type || 'object';
+  const paramBrief = [];
+  if (first.cell) paramBrief.push(first.cell);
+  if (first.params?.w) paramBrief.push(`w=${first.params.w}`);
+  if (first.params?.l) paramBrief.push(`l=${first.params.l}`);
+  if (first.params?.r) paramBrief.push(`r=${first.params.r}`);
+  if (first.params?.c) paramBrief.push(`c=${first.params.c}`);
+  if (paramBrief.length === 0 && first.layer) paramBrief.push(first.layer);
+  const metaText =
+    items.length > 1
+      ? `+${items.length - 1}`
+      : paramBrief.length > 0
+        ? paramBrief.slice(0, 3).join(', ')
+        : '';
+
+  let crossProbeTarget = null;
+  if (selection.lib && selection.cell) {
+    const firstInst = items.find((i) => i.name && (i.obj_type === 'inst' || i.obj_type === 'mosaic'));
+    const firstNet = items.find((i) => i.net);
+    if (firstInst) {
+      crossProbeTarget = {
+        lib: selection.lib,
+        cell: selection.cell,
+        inst: firstInst.sch_inst || firstInst.name,
+        targetView: selection.view === 'schematic' ? 'layout' : 'schematic',
+      };
+    } else if (firstNet) {
+      crossProbeTarget = {
+        lib: selection.lib,
+        cell: selection.cell,
+        net: firstNet.net,
+        targetView: selection.view === 'schematic' ? 'layout' : 'schematic',
+      };
+    }
+  }
+
+  return (
+    <div
+      className="vh-sel-pill"
+      role="status"
+      onMouseDown={(e) => e.stopPropagation()}
+      onMouseUp={(e) => e.stopPropagation()}
+    >
+      <span className="vh-sel-pill-dot" aria-hidden="true" />
+      <span className="vh-sel-pill-label">
+        <strong>{t.selPillPrefix}:</strong> {primaryName}
+      </span>
+      {metaText && <span className="vh-sel-pill-meta">({metaText})</span>}
+      <button
+        type="button"
+        className="vh-btn vh-btn-sm vh-btn-primary"
+        onClick={() => onAsk?.(selection)}
+      >
+        {t.selPillAskBtn}
+      </button>
+      {crossProbeTarget && onCrossProbe && (
+        <button
+          type="button"
+          className="vh-sel-pill-ghost"
+          onClick={() => onCrossProbe(crossProbeTarget)}
+        >
+          ⇄ {crossProbeTarget.targetView === 'layout' ? t.reviewJumpLayout : t.reviewJumpSchematic}
+        </button>
+      )}
+      {onDismiss && (
+        <button
+          type="button"
+          className="vh-sel-pill-close"
+          onClick={onDismiss}
+          title={t.btnClose}
+          aria-label={t.btnClose}
+        >
+          ×
+        </button>
+      )}
+    </div>
+  );
+}
+
+/**
  * Inline floating Context Composer docked cleanly at the bottom of Live Stage.
  */
 export function ReviewComposerBar({
   sessionId,
   store,
   draft,
+  isHuman = false,
   onClose,
   onSent,
   onCrossProbe,
@@ -188,11 +279,17 @@ export function ReviewComposerBar({
   const [sending, setSending] = useState(false);
   const [err, setErr] = useState(null);
   const [zoomThumb, setZoomThumb] = useState(false);
+  const [handBack, setHandBack] = useState(false);
+  const [needSaveHandback, setNeedSaveHandback] = useState(false);
+  const [pendingText, setPendingText] = useState('');
 
   useEffect(() => {
     setErr(null);
     setQuestion(draft?.initialQuestion || '');
     setZoomThumb(false);
+    setHandBack(false);
+    setNeedSaveHandback(false);
+    setPendingText('');
     setTimeout(() => inputRef.current?.focus?.(), 40);
   }, [draft?.id]);
 
@@ -317,11 +414,12 @@ export function ReviewComposerBar({
     };
   }
 
-  const handleSubmit = async (explicitText) => {
+  const handleSubmit = async (explicitText, { saveUnsaved = false } = {}) => {
     const qText = String(explicitText !== undefined ? explicitText : question).trim();
     if (!qText || sending) return;
     setSending(true);
     setErr(null);
+    setNeedSaveHandback(false);
     try {
       const res = await store.askReview(sessionId, {
         mode,
@@ -329,6 +427,8 @@ export function ReviewComposerBar({
         cropDataUrl: draft.cropDataUrl || null,
         context: ctx,
         lang,
+        handBack: Boolean(isHuman && handBack),
+        saveUnsaved: Boolean(saveUnsaved),
       });
       if (res?.delivered) {
         onSent?.(t.reviewSentToast);
@@ -343,7 +443,12 @@ export function ReviewComposerBar({
         onClose?.();
       }
     } catch (e) {
-      setErr(translateError(e?.message || String(e), lang));
+      const raw = e?.message || String(e);
+      if (raw.includes('Unsaved GUI edits')) {
+        setNeedSaveHandback(true);
+        setPendingText(qText);
+      }
+      setErr(translateError(raw, lang));
     } finally {
       setSending(false);
     }
@@ -429,7 +534,23 @@ export function ReviewComposerBar({
         ))}
       </div>
 
-      {err && <div className="vh-error">{err}</div>}
+      {err && (
+        <div className="vh-error">
+          <div>{needSaveHandback ? t.reviewUnsavedHandBackHint : err}</div>
+          {needSaveHandback && (
+            <div className="vh-actions" style={{ marginTop: 6 }}>
+              <button
+                type="button"
+                className="vh-btn vh-btn-sm vh-btn-primary"
+                disabled={sending}
+                onClick={() => void handleSubmit(pendingText || question, { saveUnsaved: true })}
+              >
+                {sending ? t.reviewSending : t.reviewSaveHandBackSend}
+              </button>
+            </div>
+          )}
+        </div>
+      )}
 
       <div className="vh-review-input-row">
         <input
@@ -458,6 +579,20 @@ export function ReviewComposerBar({
           {sending ? t.reviewSending : t.reviewSend}
         </button>
       </div>
+
+      {isHuman && (
+        <label className="vh-review-handback">
+          <input
+            type="checkbox"
+            checked={handBack}
+            onChange={(e) => {
+              setHandBack(e.target.checked);
+              setNeedSaveHandback(false);
+            }}
+          />
+          <span>{t.reviewHandBackLabel}</span>
+        </label>
+      )}
     </div>
   );
 }
